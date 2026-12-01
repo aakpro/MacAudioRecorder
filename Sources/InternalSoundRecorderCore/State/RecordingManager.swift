@@ -43,7 +43,7 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
     private var micStemWriter: ResilientAudioWriter?
 
     private var durationTimer: Timer?
-    private var isPaused = false
+    private var pause = PauseCoordinator()
     private var recordingStartTime: Date?
     private var retryCount = 0
     private let maxRetries = 3
@@ -137,7 +137,7 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
             self.currentFileSize = 0
             self.activeMarkers = []
             self.lastDroppedMarker = nil
-            self.isPaused = false
+            self.pause.reset()
             self.retryCount = 0
             self.recordingStartTime = Date()
 
@@ -150,7 +150,8 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
                 includeMicrophone: settings.includeMicrophone,
                 systemVolume: settings.systemVolume,
                 microphoneVolume: settings.microphoneVolume,
-                targetAppBundleIDs: (settings.targetMode == .specificApps ? settings.targetAppBundleIDs : []),
+                targetMode: settings.targetMode,
+                targetAppBundleIDs: settings.targetAppBundleIDs,
                 onAudioSample: { [weak self, writer, meter] sampleBuffer in
                     writer.append(sampleBuffer)
                     let levels = meter.processSampleBuffer(sampleBuffer)
@@ -179,19 +180,31 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
         }
     }
 
+    private func apply(_ outcome: PauseCoordinator.Outcome) {
+        status = outcome.status
+        switch outcome.writerAction {
+        case .none:
+            break
+        case .pause:
+            activeWriter?.pause()
+            systemStemWriter?.pause()
+            micStemWriter?.pause()
+            activeWriter?.flush()
+            systemStemWriter?.flush()
+            micStemWriter?.flush()
+        case .resume:
+            activeWriter?.resume()
+            systemStemWriter?.resume()
+            micStemWriter?.resume()
+        }
+    }
+
     public func pauseRecording() {
-        guard status == .recording else { return }
-        isPaused = true
-        status = .paused
-        activeWriter?.flush()
-        systemStemWriter?.flush()
-        micStemWriter?.flush()
+        apply(pause.userPaused(status: status))
     }
 
     public func resumeRecording() {
-        guard status == .paused else { return }
-        isPaused = false
-        status = .recording
+        apply(pause.userResumed(status: status))
     }
 
     public func stopRecording() async throws -> URL? {
@@ -234,7 +247,6 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
             let whisperModel = self.settings.whisperModel
             let primaryLocale = self.settings.transcriptionPrimaryLocale
             let secondaryLocale = self.settings.transcriptionSecondaryLocale
-            let preferOnDevice = self.settings.preferOnDeviceRecognition
             let duration = recordedDuration
 
             Task {
@@ -244,7 +256,6 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
                         engine: engine,
                         primaryLocaleID: primaryLocale,
                         secondaryLocaleID: secondaryLocale,
-                        preferOnDevice: preferOnDevice,
                         whisperModel: whisperModel
                     )
                     try service.exportCompanionArtifacts(
@@ -300,6 +311,7 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
         self.recordedDuration = 0
         self.currentFileSize = 0
         self.currentRecordingURL = nil
+        self.pause.reset()
 
         return finalURL
     }
@@ -357,7 +369,8 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
                         includeMicrophone: self.settings.includeMicrophone,
                         systemVolume: self.settings.systemVolume,
                         microphoneVolume: self.settings.microphoneVolume,
-                        targetAppBundleIDs: (self.settings.targetMode == .specificApps ? self.settings.targetAppBundleIDs : []),
+                        targetMode: self.settings.targetMode,
+                        targetAppBundleIDs: self.settings.targetAppBundleIDs,
                         onAudioSample: { [weak self, writer, meter] sampleBuffer in
                             writer.append(sampleBuffer)
                             let levels = meter.processSampleBuffer(sampleBuffer)
@@ -373,7 +386,7 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
                             micWriter?.append(buffer)
                         }
                     )
-                    self.status = self.isPaused ? .paused : .recording
+                    self.status = self.pause.statusAfterRecovery()
                 } catch {
                     self.audioCaptureDidEncounterError(error)
                 }
@@ -394,20 +407,15 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
 
     nonisolated public func systemWillSleep() {
         Task { @MainActor [weak self] in
-            guard let self = self, self.status == .recording else { return }
-            self.pauseRecording()
-            self.activeWriter?.flush()
-            self.systemStemWriter?.flush()
-            self.micStemWriter?.flush()
+            guard let self = self else { return }
+            self.apply(self.pause.systemWillSleep(status: self.status))
         }
     }
 
     nonisolated public func systemDidWake() {
         Task { @MainActor [weak self] in
             guard let self = self else { return }
-            if self.status == .paused && !self.isPaused {
-                self.resumeRecording()
-            }
+            self.apply(self.pause.systemDidWake(status: self.status))
         }
     }
 

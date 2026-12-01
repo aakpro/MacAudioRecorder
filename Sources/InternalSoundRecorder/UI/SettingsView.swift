@@ -76,7 +76,14 @@ public struct SettingsView: View {
         VStack(alignment: .leading, spacing: 6) {
             Toggle("Record My Voice (Two-Way Meeting Mode)", isOn: $manager.settings.includeMicrophone)
                 .font(.subheadline.bold())
-                .disabled(manager.status.isRecordingOrPaused)
+                .disabled(manager.status.isRecordingOrPaused || !AudioCaptureService.supportsMicrophoneCapture)
+
+            if !AudioCaptureService.supportsMicrophoneCapture {
+                Text("Recording your voice needs macOS 15 or later.")
+                    .font(.caption)
+                    .foregroundColor(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             Text("When enabled, your microphone is mixed with the internal system audio so both you and the other participants in MS Teams, Zoom, or calls are saved in the same recording.")
                 .font(.caption)
@@ -207,14 +214,6 @@ public struct SettingsView: View {
                         }
                         .pickerStyle(.menu)
                     }
-
-                    // Prefer On-Device Toggle
-                    Toggle("Prefer On-Device Processing (Apple Neural Engine)", isOn: $manager.settings.preferOnDeviceRecognition)
-                        .font(.caption)
-
-                    Text("Processes speech entirely on your Mac. If offline assets are missing for the language, seamlessly falls back to standard recognition.")
-                        .font(.system(size: 10))
-                        .foregroundColor(.secondary)
                 }
                 .padding(10)
                 .background(Color.secondary.opacity(0.06))

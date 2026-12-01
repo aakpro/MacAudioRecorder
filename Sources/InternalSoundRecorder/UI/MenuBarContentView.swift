@@ -96,7 +96,13 @@ public struct MenuBarContentView: View {
                 }
             }
             .toggleStyle(.checkbox)
-            .disabled(manager.status.isRecordingOrPaused)
+            .disabled(manager.status.isRecordingOrPaused || !AudioCaptureService.supportsMicrophoneCapture)
+
+            if !AudioCaptureService.supportsMicrophoneCapture {
+                Text("Recording your voice needs macOS 15 or later.")
+                    .font(.caption2)
+                    .foregroundColor(.orange)
+            }
 
             // Audio Balance Controls
             volumeControlsSection

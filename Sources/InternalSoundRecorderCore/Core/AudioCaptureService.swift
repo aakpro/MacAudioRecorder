@@ -8,6 +8,23 @@ public protocol AudioCaptureServiceDelegate: AnyObject, Sendable {
     func audioCaptureDidStop()
 }
 
+public enum CaptureTargets: Equatable, Sendable {
+    case wholeSystem
+    case apps([String])
+    case noneRunning
+}
+
+public enum AudioCaptureError: LocalizedError, Equatable {
+    case noTargetAppRunning
+
+    public var errorDescription: String? {
+        switch self {
+        case .noTargetAppRunning:
+            return "None of the selected apps is running. Start one of them, or set Capture Scope to All System Audio."
+        }
+    }
+}
+
 public final class AudioCaptureService: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     public weak var delegate: AudioCaptureServiceDelegate?
 
@@ -29,6 +46,22 @@ public final class AudioCaptureService: NSObject, SCStreamOutput, SCStreamDelega
         state.withLock { $0.isCapturing }
     }
 
+    public static var supportsMicrophoneCapture: Bool {
+        if #available(macOS 15.0, *) { return true }
+        return false
+    }
+
+    public static func resolveTargets(mode: CaptureTargetMode, selected: [String], running: [String]) -> CaptureTargets {
+        switch mode {
+        case .allSystem:
+            return .wholeSystem
+        case .specificApps:
+            let runningSet = Set(running)
+            let matching = selected.filter { runningSet.contains($0) }
+            return matching.isEmpty ? .noneRunning : .apps(matching)
+        }
+    }
+
     public override init() {
         super.init()
     }
@@ -44,6 +77,7 @@ public final class AudioCaptureService: NSObject, SCStreamOutput, SCStreamDelega
         includeMicrophone: Bool = true,
         systemVolume: Float = 1.0,
         microphoneVolume: Float = 1.0,
+        targetMode: CaptureTargetMode = .allSystem,
         targetAppBundleIDs: [String] = [],
         onAudioSample: @escaping @Sendable (CMSampleBuffer) -> Void,
         onSystemSample: (@Sendable (CMSampleBuffer) -> Void)? = nil,
@@ -59,65 +93,74 @@ public final class AudioCaptureService: NSObject, SCStreamOutput, SCStreamDelega
         }
         guard !alreadyCapturing else { return }
 
-        audioMixer.reset()
-        audioMixer.setVolumes(system: systemVolume, mic: microphoneVolume)
+        do {
+            audioMixer.reset()
+            audioMixer.setVolumes(system: systemVolume, mic: microphoneVolume)
 
-        // 1. Fetch available displays and running applications via SCShareableContent
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard let display = content.displays.first else {
-            throw NSError(
-                domain: "InternalSoundRecorder",
-                code: 1001,
-                userInfo: [NSLocalizedDescriptionKey: "No active display found for ScreenCaptureKit audio tap."]
-            )
-        }
+            // 1. Fetch available displays and running applications via SCShareableContent
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            guard let display = content.displays.first else {
+                throw NSError(
+                    domain: "InternalSoundRecorder",
+                    code: 1001,
+                    userInfo: [NSLocalizedDescriptionKey: "No active display found for ScreenCaptureKit audio tap."]
+                )
+            }
 
-        // 2. Configure content filter (targeted to specific apps or whole system)
-        let filter: SCContentFilter
-        if !targetAppBundleIDs.isEmpty {
-            let matchingApps = content.applications.filter { targetAppBundleIDs.contains($0.bundleIdentifier) }
-            if !matchingApps.isEmpty {
-                filter = SCContentFilter(display: display, including: matchingApps, exceptingWindows: [])
-            } else {
+            // 2. Configure content filter (targeted to specific apps or whole system)
+            let runningIDs = content.applications.map(\.bundleIdentifier)
+            let filter: SCContentFilter
+            switch Self.resolveTargets(mode: targetMode, selected: targetAppBundleIDs, running: runningIDs) {
+            case .wholeSystem:
                 filter = SCContentFilter(display: display, excludingWindows: [])
+            case .apps(let ids):
+                let matchingApps = content.applications.filter { ids.contains($0.bundleIdentifier) }
+                filter = SCContentFilter(display: display, including: matchingApps, exceptingWindows: [])
+            case .noneRunning:
+                throw AudioCaptureError.noTargetAppRunning
             }
-        } else {
-            filter = SCContentFilter(display: display, excludingWindows: [])
-        }
 
-        // 3. Configure audio capture parameters
-        let configuration = SCStreamConfiguration()
-        configuration.capturesAudio = true
-        configuration.excludesCurrentProcessAudio = true
-        configuration.sampleRate = Int(sampleRate)
-        configuration.channelCount = channelCount
+            // 3. Configure audio capture parameters
+            let configuration = SCStreamConfiguration()
+            configuration.capturesAudio = true
+            configuration.excludesCurrentProcessAudio = true
+            configuration.sampleRate = Int(sampleRate)
+            configuration.channelCount = channelCount
 
-        // Minimal video footprint (audio capture requires an active stream)
-        configuration.width = 2
-        configuration.height = 2
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 1)
-        configuration.queueDepth = 5
+            // Minimal video footprint (audio capture requires an active stream)
+            configuration.width = 2
+            configuration.height = 2
+            configuration.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+            configuration.queueDepth = 5
 
-        // Two-way meeting mode: capture microphone input simultaneously
-        if #available(macOS 15.0, *) {
-            configuration.captureMicrophone = includeMicrophone
-        }
-
-        // 4. Create SCStream and register audio outputs
-        let newStream = SCStream(filter: filter, configuration: configuration, delegate: self)
-        try newStream.addStreamOutput(self, type: .audio, sampleHandlerQueue: audioProcessingQueue)
-
-        if #available(macOS 15.0, *) {
-            if includeMicrophone {
-                try newStream.addStreamOutput(self, type: .microphone, sampleHandlerQueue: audioProcessingQueue)
+            // Two-way meeting mode: capture microphone input simultaneously
+            if #available(macOS 15.0, *) {
+                configuration.captureMicrophone = includeMicrophone
             }
+
+            // 4. Create SCStream and register audio outputs
+            let newStream = SCStream(filter: filter, configuration: configuration, delegate: self)
+            try newStream.addStreamOutput(self, type: .audio, sampleHandlerQueue: audioProcessingQueue)
+
+            if #available(macOS 15.0, *) {
+                if includeMicrophone {
+                    try newStream.addStreamOutput(self, type: .microphone, sampleHandlerQueue: audioProcessingQueue)
+                }
+            }
+
+            // 5. Start audio stream capture
+            try await newStream.startCapture()
+
+            self.stream = newStream
+            state.withLock { $0.isCapturing = true }
+        } catch {
+            state.withLock {
+                $0.onAudioSample = nil
+                $0.onSystemSample = nil
+                $0.onMicSample = nil
+            }
+            throw error
         }
-
-        // 5. Start audio stream capture
-        try await newStream.startCapture()
-
-        self.stream = newStream
-        state.withLock { $0.isCapturing = true }
     }
 
     /// Stops audio capture and frees ScreenCaptureKit resources
