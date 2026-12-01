@@ -42,7 +42,8 @@ A native, driverless macOS menu bar application engineered to record internal sy
 | `make build` | Compiles Universal 2 release binary (`arm64` + `x86_64`), packages into `build/InternalSoundRecorder.app`, embeds App Icon, and applies ad-hoc codesign. |
 | `make open` | Opens the project directly in Xcode (`open Package.swift`). |
 | `make run` | Builds and launches `build/InternalSoundRecorder.app`. |
-| `make test` | Runs the full test suite (24 unit and fault-tolerance integration tests). |
+| `make verify` | Runs the full test suite in a user terminal and records the result for the current commit. |
+| `make check PHASE=N` | Builds and checks the working tree for phase `N` (never runs tests). |
 | `make build-debug` | Compiles debug binary quickly via `swift build`. |
 | `make clean` | Removes build directories and cached compilation artifacts. |
 
@@ -59,8 +60,10 @@ A native, driverless macOS menu bar application engineered to record internal sy
 
 ## Running Tests
 
+Run by the user in a terminal:
+
 ```bash
-make test
+make verify
 ```
 
 ### Included Tests:

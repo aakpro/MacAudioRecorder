@@ -1,6 +1,13 @@
 import Foundation
 import AppKit
 
+public protocol TerminableApp: AnyObject {
+    var processIdentifier: pid_t { get }
+    @discardableResult func terminate() -> Bool
+}
+
+extension NSRunningApplication: TerminableApp {}
+
 /// Manages application process lifecycle to ensure only a single instance of InternalSoundRecorder runs at any time.
 @MainActor
 public final class SingleInstanceManager: Sendable {
@@ -37,8 +44,8 @@ public final class SingleInstanceManager: Sendable {
     /// If duplicate instances are found, terminates them so this freshly launched instance takes over.
     /// Returns the number of other instances terminated.
     @discardableResult
-    public func enforceSingleInstance() -> Int {
-        let others = findOtherRunningInstances()
+    public func enforceSingleInstance(others given: [any TerminableApp]? = nil) -> Int {
+        let others = given ?? findOtherRunningInstances()
         guard !others.isEmpty else { return 0 }
 
         var terminatedCount = 0

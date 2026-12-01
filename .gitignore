@@ -8,3 +8,16 @@ DerivedData/
 .netrc
 build/
 *.zip
+
+# Private: recordings, transcripts and analysis
+/MacAudioRecorder Transcription Report/
+/.verify/
+*.m4a
+*.caf
+*.wav
+*.aiff
+*.srt
+*_Transcript.txt
+*_Notes.md
+*.markers.txt
+*.markers.json
