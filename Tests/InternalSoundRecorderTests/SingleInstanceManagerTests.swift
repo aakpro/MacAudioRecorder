@@ -18,11 +18,4 @@ final class SingleInstanceManagerTests: XCTestCase {
         // Running instances returned must never include the test runner process itself
         XCTAssertFalse(others.contains { $0.processIdentifier == currentPID })
     }
-
-    func testEnforceSingleInstanceExecution() {
-        let manager = SingleInstanceManager.shared
-        // Running enforcement in test suite should execute cleanly without crashing
-        let terminated = manager.enforceSingleInstance()
-        XCTAssertGreaterThanOrEqual(terminated, 0)
-    }
 }

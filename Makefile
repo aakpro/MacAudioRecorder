@@ -1,4 +1,4 @@
-.PHONY: all build build-debug open run test clean help
+.PHONY: all build build-debug open run test verify check clean help
 
 # Ensure standard Xcode toolchain is used by default to prevent Swift OSS toolchain / Apple SDK mismatch
 ifeq ($(origin TOOLCHAINS),environment)
@@ -17,7 +17,8 @@ help:
 	@echo "  make build-debug - Build debug binary with swift build"
 	@echo "  make open        - Open the project in Xcode (open Package.swift)"
 	@echo "  make run         - Launch the packaged macOS app bundle"
-	@echo "  make test        - Run all unit and fault-tolerance integration tests"
+	@echo "  make verify      - Run all unit and fault-tolerance integration tests (user only)"
+	@echo "  make check PHASE=N - Build and check the working tree for phase N"
 	@echo "  make clean       - Clean build artifacts and temporary files"
 
 build:
@@ -38,9 +39,14 @@ run: build
 	@echo "==> Launching InternalSoundRecorder.app..."
 	@open $(APP_BUNDLE)
 
-test:
-	@echo "==> Running test suite..."
-	@$(SWIFT) test
+# Run by the user in a terminal. Agents never run tests.
+test: verify
+
+verify:
+	@./Scripts/verify.sh
+
+check:
+	@./Scripts/check.sh $(PHASE)
 
 clean:
 	@echo "==> Cleaning build artifacts..."

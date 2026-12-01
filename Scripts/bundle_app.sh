@@ -1,85 +1,32 @@
 #!/usr/bin/env bash
+# Builds build/InternalSoundRecorder.app: universal, ad-hoc signed. Fails loudly instead of falling back.
 set -euo pipefail
+cd "$(dirname "$0")/.."
+export TOOLCHAINS=default
 
-# Ensure default Xcode toolchain is used if an external/custom toolchain is set in the environment
-if [ "${TOOLCHAINS:-default}" != "default" ]; then
-    echo "==> Notice: Resetting TOOLCHAINS from '${TOOLCHAINS}' to 'default' for Xcode SDK compatibility."
-    export TOOLCHAINS="default"
-fi
-
-# Prefer Apple Xcode default toolchain for macOS SDK compatibility
-SWIFT_BIN="xcrun --toolchain XcodeDefault swift"
-
-# InternalSoundRecorder App Bundler Script
-echo "==> Building InternalSoundRecorder in Release mode with embedded Info.plist..."
-LINK_FLAGS="-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker Resources/Info.plist"
-
-if ${SWIFT_BIN} build -c release --arch arm64 --arch x86_64 ${LINK_FLAGS} 2>/dev/null; then
-    BIN_DIR=$(${SWIFT_BIN} build -c release --arch arm64 --arch x86_64 --show-bin-path)
-    echo "==> Universal 2 binary (arm64 + x86_64) built successfully."
-else
-    echo "==> Dual-architecture build not supported on this environment; building for host architecture..."
-    ${SWIFT_BIN} build -c release ${LINK_FLAGS}
-    BIN_DIR=$(${SWIFT_BIN} build -c release --show-bin-path)
-fi
-
+SWIFT=(xcrun --toolchain XcodeDefault swift)
 APP_NAME="InternalSoundRecorder"
 BUNDLE_DIR="build/${APP_NAME}.app"
-CONTENTS_DIR="${BUNDLE_DIR}/Contents"
-MACOS_DIR="${CONTENTS_DIR}/MacOS"
-RESOURCES_DIR="${CONTENTS_DIR}/Resources"
+ARCHS=(--arch arm64 --arch x86_64)
+LINK_FLAGS=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker Resources/Info.plist)
 
-echo "==> Packaging into ${BUNDLE_DIR}..."
+mkdir -p build
+echo "==> Building ${APP_NAME} (arm64 + x86_64)..."
+if ! "${SWIFT[@]}" build -c release "${ARCHS[@]}" "${LINK_FLAGS[@]}" > build/build.log 2>&1; then
+    grep -E 'error:' build/build.log | sort -u | head -20 || true
+    echo "==> Build failed. Full log: build/build.log" >&2
+    exit 1
+fi
+BIN_DIR=$("${SWIFT[@]}" build -c release "${ARCHS[@]}" --show-bin-path)
+
 rm -rf "${BUNDLE_DIR}"
-mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
+mkdir -p "${BUNDLE_DIR}/Contents/MacOS" "${BUNDLE_DIR}/Contents/Resources"
+cp "${BIN_DIR}/${APP_NAME}" "${BUNDLE_DIR}/Contents/MacOS/${APP_NAME}"
+chmod +x "${BUNDLE_DIR}/Contents/MacOS/${APP_NAME}"
+cp Resources/AppIcon.icns "${BUNDLE_DIR}/Contents/Resources/AppIcon.icns"
+cp Resources/Info.plist "${BUNDLE_DIR}/Contents/Info.plist"
+printf 'APPL????' > "${BUNDLE_DIR}/Contents/PkgInfo"
 
-# Copy executable
-cp "${BIN_DIR}/${APP_NAME}" "${MACOS_DIR}/${APP_NAME}"
-chmod +x "${MACOS_DIR}/${APP_NAME}"
-
-# Copy AppIcon.icns if available
-if [ -f "Resources/AppIcon.icns" ]; then
-    cp "Resources/AppIcon.icns" "${RESOURCES_DIR}/AppIcon.icns"
-    echo "==> Packaged AppIcon.icns into app bundle Resources."
-fi
-
-# Copy Info.plist
-if [ -f "Resources/Info.plist" ]; then
-    cp "Resources/Info.plist" "${CONTENTS_DIR}/Info.plist"
-else
-    echo "Warning: Resources/Info.plist not found, generating minimal Info.plist"
-    cat << 'EOF' > "${CONTENTS_DIR}/Info.plist"
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleIdentifier</key>
-    <string>com.internalsoundrecorder.app</string>
-    <key>CFBundleName</key>
-    <string>InternalSoundRecorder</string>
-    <key>CFBundleExecutable</key>
-    <string>InternalSoundRecorder</string>
-    <key>CFBundlePackageType</key>
-    <string>APPL</string>
-    <key>LSUIElement</key>
-    <true/>
-</dict>
-</plist>
-EOF
-fi
-
-# Create PkgInfo
-printf 'APPL????' > "${CONTENTS_DIR}/PkgInfo"
-
-# Ad-hoc code sign for macOS ScreenCaptureKit permissions
-echo "==> Code signing app bundle..."
-codesign --force --deep --sign - "${BUNDLE_DIR}"
-
-echo "==> Validating app bundle signature..."
-codesign -vvv "${BUNDLE_DIR}"
-
-if command -v lipo >/dev/null 2>&1; then
-    echo "==> Verified architectures: $(lipo -info "${MACOS_DIR}/${APP_NAME}")"
-fi
-
-echo "==> Success! App bundle created at ${BUNDLE_DIR}"
+codesign --force --deep --sign - "${BUNDLE_DIR}" 2>> build/build.log
+codesign --verify --deep --strict "${BUNDLE_DIR}"
+echo "==> ${BUNDLE_DIR} ($(lipo -archs "${BUNDLE_DIR}/Contents/MacOS/${APP_NAME}"))"
