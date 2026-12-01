@@ -42,6 +42,7 @@ public struct SupportedLanguage: Identifiable, Sendable, Hashable {
 
 public enum TranscriptionError: LocalizedError {
     case recognizerUnavailable(String)
+    case onDeviceRecognitionUnavailable(String)
     case notAuthorized
     case noTranscriptionResult
     case fileNotFound(URL)
@@ -51,6 +52,8 @@ public enum TranscriptionError: LocalizedError {
         switch self {
         case .recognizerUnavailable(let loc):
             return "Apple Speech Recognizer is not available for locale '\(loc)'."
+        case .onDeviceRecognitionUnavailable(let loc):
+            return "On-device Apple Speech recognition is not available for locale '\(loc)'."
         case .notAuthorized:
             return "Speech Recognition permission not granted in macOS Privacy & Security."
         case .noTranscriptionResult:
@@ -237,7 +240,6 @@ public final class SpeechTranscriptionService: @unchecked Sendable {
         engine: TranscriptionEngine = .whisper,
         primaryLocaleID: String = "auto",
         secondaryLocaleID: String? = nil,
-        preferOnDevice: Bool = true,
         whisperModel: String = "openai_whisper-base"
     ) async throws -> TranscriptionResult {
         guard FileManager.default.fileExists(atPath: audioURL.path) else {
@@ -256,16 +258,14 @@ public final class SpeechTranscriptionService: @unchecked Sendable {
                 return try await transcribeWithAppleSpeech(
                     audioURL: audioURL,
                     primaryLocaleID: primaryLocaleID,
-                    secondaryLocaleID: secondaryLocaleID,
-                    preferOnDevice: preferOnDevice
+                    secondaryLocaleID: secondaryLocaleID
                 )
             }
         } else {
             return try await transcribeWithAppleSpeech(
                 audioURL: audioURL,
                 primaryLocaleID: primaryLocaleID,
-                secondaryLocaleID: secondaryLocaleID,
-                preferOnDevice: preferOnDevice
+                secondaryLocaleID: secondaryLocaleID
             )
         }
     }
@@ -273,8 +273,7 @@ public final class SpeechTranscriptionService: @unchecked Sendable {
     public func transcribeWithAppleSpeech(
         audioURL: URL,
         primaryLocaleID: String = "auto",
-        secondaryLocaleID: String? = nil,
-        preferOnDevice: Bool = true
+        secondaryLocaleID: String? = nil
     ) async throws -> TranscriptionResult {
         guard FileManager.default.fileExists(atPath: audioURL.path) else {
             throw TranscriptionError.fileNotFound(audioURL)
@@ -297,8 +296,7 @@ public final class SpeechTranscriptionService: @unchecked Sendable {
         do {
             let result = try await executeRecognitionTask(
                 audioURL: audioURL,
-                recognizer: primaryRecognizer,
-                preferOnDevice: preferOnDevice
+                recognizer: primaryRecognizer
             )
 
             // If primary pass produced substantial text, return result
@@ -312,8 +310,7 @@ public final class SpeechTranscriptionService: @unchecked Sendable {
                 if let secRecognizer = SFSpeechRecognizer(locale: Locale(identifier: resolvedSec)), secRecognizer.isAvailable {
                     let secResult = try? await executeRecognitionTask(
                         audioURL: audioURL,
-                        recognizer: secRecognizer,
-                        preferOnDevice: preferOnDevice
+                        recognizer: secRecognizer
                     )
                     if let s = secResult, !s.segments.isEmpty {
                         return s
@@ -334,44 +331,26 @@ public final class SpeechTranscriptionService: @unchecked Sendable {
 
     private func executeRecognitionTask(
         audioURL: URL,
-        recognizer: SFSpeechRecognizer,
-        preferOnDevice: Bool
+        recognizer: SFSpeechRecognizer
     ) async throws -> TranscriptionResult {
-        if preferOnDevice && recognizer.supportsOnDeviceRecognition {
-            do {
-                return try await performSingleRecognition(
-                    audioURL: audioURL,
-                    recognizer: recognizer,
-                    requireOnDevice: true
-                )
-            } catch {
-                // If on-device recognition fails for ANY reason (model asset missing, offline engine error, etc.),
-                // automatically fall back to standard recognition so the user always gets their transcript!
-                return try await performSingleRecognition(
-                    audioURL: audioURL,
-                    recognizer: recognizer,
-                    requireOnDevice: false
-                )
-            }
-        } else {
-            return try await performSingleRecognition(
-                audioURL: audioURL,
-                recognizer: recognizer,
-                requireOnDevice: false
-            )
+        guard recognizer.supportsOnDeviceRecognition else {
+            throw TranscriptionError.onDeviceRecognitionUnavailable(recognizer.locale.identifier)
         }
+        return try await performSingleRecognition(
+            audioURL: audioURL,
+            recognizer: recognizer
+        )
     }
 
     private func performSingleRecognition(
         audioURL: URL,
-        recognizer: SFSpeechRecognizer,
-        requireOnDevice: Bool
+        recognizer: SFSpeechRecognizer
     ) async throws -> TranscriptionResult {
         let request = SFSpeechURLRecognitionRequest(url: audioURL)
         request.shouldReportPartialResults = true
         request.addsPunctuation = true
         request.taskHint = .dictation
-        request.requiresOnDeviceRecognition = requireOnDevice
+        request.requiresOnDeviceRecognition = true
 
         return try await withCheckedThrowingContinuation { continuation in
             let context = RecognitionContext()

@@ -39,12 +39,33 @@ public final class ResilientAudioWriter: @unchecked Sendable {
 
     private struct WriterState {
         var isStarted = false
+        var isPaused = false
+        var needsRebase = false
+        var timeOffset: CMTime = .zero
+        var lastSourceEnd: CMTime = .invalid
         var firstSampleTime: CMTime = .invalid
         var lastSampleTime: CMTime = .invalid
         var samplesWritten: Int64 = 0
     }
 
     private let state = OSAllocatedUnfairLock(initialState: WriterState())
+
+    public func pause() {
+        state.withLock { $0.isPaused = true }
+    }
+
+    public func resume() {
+        state.withLock {
+            if $0.isPaused {
+                $0.isPaused = false
+                $0.needsRebase = true
+            }
+        }
+    }
+
+    public var isPaused: Bool {
+        state.withLock { $0.isPaused }
+    }
 
     public init(
         outputURL: URL,
@@ -140,21 +161,40 @@ public final class ResilientAudioWriter: @unchecked Sendable {
             return false
         }
 
-        let shouldStart = state.withLock { s -> Bool in
+        let prep = state.withLock { s -> (shouldStart: Bool, offset: CMTime, outTime: CMTime)? in
+            if s.isPaused {
+                return nil
+            }
+            if s.needsRebase {
+                s.needsRebase = false
+                if s.lastSourceEnd.isValid {
+                    let gap = CMTimeSubtract(presentationTime, s.lastSourceEnd)
+                    if CMTimeCompare(gap, .zero) > 0 {
+                        s.timeOffset = CMTimeAdd(s.timeOffset, gap)
+                    }
+                }
+            }
+            let offset = s.timeOffset
+            let outTime = CMTimeSubtract(presentationTime, offset)
+            var shouldStart = false
             if !s.isStarted {
                 s.isStarted = true
-                s.firstSampleTime = presentationTime
-                return true
+                s.firstSampleTime = outTime
+                shouldStart = true
             }
+            return (shouldStart, offset, outTime)
+        }
+
+        guard let prep else {
             return false
         }
 
-        if shouldStart {
+        if prep.shouldStart {
             guard writer.startWriting() else {
                 state.withLock { $0.isStarted = false }
                 return false
             }
-            writer.startSession(atSourceTime: presentationTime)
+            writer.startSession(atSourceTime: prep.outTime)
         }
 
         guard writer.status == .writing else {
@@ -162,15 +202,69 @@ public final class ResilientAudioWriter: @unchecked Sendable {
         }
 
         if input.isReadyForMoreMediaData {
-            if input.append(sampleBuffer) {
+            let bufferToAppend: CMSampleBuffer
+            if CMTimeCompare(prep.offset, .zero) != 0 {
+                guard let rebased = copySampleBuffer(sampleBuffer, subtracting: prep.offset) else {
+                    return false
+                }
+                bufferToAppend = rebased
+            } else {
+                bufferToAppend = sampleBuffer
+            }
+
+            if input.append(bufferToAppend) {
+                let sampleCount = Int64(CMSampleBufferGetNumSamples(sampleBuffer))
+                let sampleRate = Self.sampleRate(of: sampleBuffer) ?? 48_000.0
+                let duration = CMTime(value: sampleCount, timescale: CMTimeScale(sampleRate))
+                let sourceEnd = CMTimeAdd(presentationTime, duration)
                 state.withLock {
-                    $0.lastSampleTime = presentationTime
+                    $0.lastSampleTime = prep.outTime
+                    $0.lastSourceEnd = sourceEnd
                     $0.samplesWritten += 1
                 }
                 return true
             }
         }
         return false
+    }
+
+    private static func sampleRate(of sampleBuffer: CMSampleBuffer) -> Double? {
+        guard let desc = CMSampleBufferGetFormatDescription(sampleBuffer),
+              let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(desc) else {
+            return nil
+        }
+        return asbd.pointee.mSampleRate > 0 ? asbd.pointee.mSampleRate : nil
+    }
+
+    private func copySampleBuffer(_ sampleBuffer: CMSampleBuffer, subtracting offset: CMTime) -> CMSampleBuffer? {
+        var count: CMItemCount = 0
+        guard CMSampleBufferGetSampleTimingInfoArray(sampleBuffer, entryCount: 0, arrayToFill: nil, entriesNeededOut: &count) == noErr,
+              count > 0 else {
+            return nil
+        }
+        var timings = Array(repeating: CMSampleTimingInfo(), count: Int(count))
+        guard CMSampleBufferGetSampleTimingInfoArray(sampleBuffer, entryCount: count, arrayToFill: &timings, entriesNeededOut: &count) == noErr else {
+            return nil
+        }
+        for i in 0..<Int(count) {
+            if timings[i].presentationTimeStamp.isValid {
+                timings[i].presentationTimeStamp = CMTimeSubtract(timings[i].presentationTimeStamp, offset)
+            }
+            if timings[i].decodeTimeStamp.isValid {
+                timings[i].decodeTimeStamp = CMTimeSubtract(timings[i].decodeTimeStamp, offset)
+            }
+        }
+        var copy: CMSampleBuffer?
+        guard CMSampleBufferCreateCopyWithNewTiming(
+            allocator: kCFAllocatorDefault,
+            sampleBuffer: sampleBuffer,
+            sampleTimingEntryCount: count,
+            sampleTimingArray: &timings,
+            sampleBufferOut: &copy
+        ) == noErr else {
+            return nil
+        }
+        return copy
     }
 
     /// Flushes any pending fragments and syncs file to disk

@@ -45,4 +45,20 @@ final class RecordingSessionTests: XCTestCase {
         XCTAssertFalse(RecordingStatus.stopping.isRecordingOrPaused)
         XCTAssertFalse(RecordingStatus.error("Something went wrong").isRecordingOrPaused)
     }
+
+    func testRecordingSettingsRoundTripWithoutPreferOnDeviceRecognition() throws {
+        var settings = RecordingSettings.default
+        settings.includeMicrophone = false
+        settings.targetMode = .specificApps
+        settings.targetAppBundleIDs = ["com.microsoft.teams2"]
+
+        let data = try JSONEncoder().encode(settings)
+        let json = try XCTUnwrap(String(data: data, encoding: .utf8))
+        XCTAssertFalse(json.contains("preferOnDeviceRecognition"))
+
+        let decoded = try JSONDecoder().decode(RecordingSettings.self, from: data)
+        XCTAssertFalse(decoded.includeMicrophone)
+        XCTAssertEqual(decoded.targetMode, .specificApps)
+        XCTAssertEqual(decoded.targetAppBundleIDs, ["com.microsoft.teams2"])
+    }
 }

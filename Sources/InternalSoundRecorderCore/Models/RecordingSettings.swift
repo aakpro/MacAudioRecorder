@@ -98,7 +98,6 @@ public struct RecordingSettings: Codable, Sendable {
     public var whisperModel: String
     public var transcriptionPrimaryLocale: String
     public var transcriptionSecondaryLocale: String?
-    public var preferOnDeviceRecognition: Bool
 
     public init(
         saveDirectory: URL? = nil,
@@ -117,8 +116,7 @@ public struct RecordingSettings: Codable, Sendable {
         transcriptionEngine: TranscriptionEngine = .whisper,
         whisperModel: String = "openai_whisper-base",
         transcriptionPrimaryLocale: String = "auto",
-        transcriptionSecondaryLocale: String? = nil,
-        preferOnDeviceRecognition: Bool = true
+        transcriptionSecondaryLocale: String? = nil
     ) {
         if let saveDirectory = saveDirectory {
             self.saveDirectory = saveDirectory
@@ -143,7 +141,6 @@ public struct RecordingSettings: Codable, Sendable {
         self.whisperModel = whisperModel
         self.transcriptionPrimaryLocale = transcriptionPrimaryLocale
         self.transcriptionSecondaryLocale = transcriptionSecondaryLocale
-        self.preferOnDeviceRecognition = preferOnDeviceRecognition
     }
 
     public static let `default` = RecordingSettings()
