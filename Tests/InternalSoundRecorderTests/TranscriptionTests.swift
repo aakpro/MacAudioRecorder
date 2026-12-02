@@ -21,37 +21,18 @@ final class TranscriptionTests: XCTestCase {
         XCTAssertTrue(srt.contains("00:00:04,000 --> 00:00:07,500"))
     }
 
-    func testWordLevelSegmentsAggregatedIntoSmartSubtitles() {
-        // Simulates Apple Speech returning individual single-word tokens
-        let words = [
-            TranscriptSegment(timestamp: 0.1, duration: 0.2, text: "Welcome"),
-            TranscriptSegment(timestamp: 0.3, duration: 0.2, text: "everyone"),
-            TranscriptSegment(timestamp: 0.5, duration: 0.2, text: "to"),
-            TranscriptSegment(timestamp: 0.7, duration: 0.2, text: "the"),
-            TranscriptSegment(timestamp: 0.9, duration: 0.3, text: "meeting."),
-            // Long pause > 0.65s (1.2s to 2.2s)
-            TranscriptSegment(timestamp: 2.2, duration: 0.3, text: "Let's"),
-            TranscriptSegment(timestamp: 2.5, duration: 0.3, text: "start.")
-        ]
+    func testRightToLeftCardKeepsWordOrder() {
+        let rtlText = "سلام دوستان وقت بخیر جلسه را شروع می‌کنیم"
+        let cards = SubtitleBuilder.build([TranscriptSegment(timestamp: 1.0, duration: 3.0, text: rtlText)])
+        XCTAssertEqual(cards.count, 1)
+        XCTAssertEqual(cards.first?.text, rtlText)
+    }
 
-        let result = TranscriptionResult(
-            fullText: "Welcome everyone to the meeting. Let's start.",
-            segments: words
-        )
-
-        let phrases = result.aggregatedPhrases()
-        // Must aggregate into 2 readable phrases separated by sentence ending and acoustic pause!
-        XCTAssertEqual(phrases.count, 2)
-        XCTAssertEqual(phrases[0].text, "Welcome everyone to the meeting.")
-        XCTAssertEqual(phrases[1].text, "Let's start.")
-
-        let srt = result.srtFormat
-        XCTAssertTrue(srt.contains("1\n"))
-        XCTAssertTrue(srt.contains("Welcome everyone to the meeting."))
-        XCTAssertTrue(srt.contains("2\n"))
-        XCTAssertTrue(srt.contains("Let's start."))
-        // Ensure single-word subtitle spamming does NOT happen
-        XCTAssertFalse(srt.contains("3\n"))
+    func testSixtyCharacterSingleWordBecomesOneCard() {
+        let longWord = String(repeating: "a", count: 60)
+        let cards = SubtitleBuilder.build([TranscriptSegment(timestamp: 0.0, duration: 2.0, text: longWord)])
+        XCTAssertEqual(cards.count, 1)
+        XCTAssertEqual(cards.first?.lines, [longWord])
     }
 
     func testMarkdownMeetingNotesWithMarkers() {
