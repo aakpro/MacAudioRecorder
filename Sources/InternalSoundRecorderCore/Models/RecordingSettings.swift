@@ -127,6 +127,7 @@ public struct RecordingSettings: Codable, Equatable, Sendable {
     public var language: TranscriptionLanguage
     public var modelChosenByUser: Bool
     public var turboPromptDismissed: Bool
+    public var writeAINotes: Bool
 
     public init(
         saveDirectory: URL? = nil,
@@ -146,7 +147,8 @@ public struct RecordingSettings: Codable, Equatable, Sendable {
         whisperModel: String = WhisperModel.turbo.rawValue,
         language: TranscriptionLanguage = .auto,
         modelChosenByUser: Bool = false,
-        turboPromptDismissed: Bool = false
+        turboPromptDismissed: Bool = false,
+        writeAINotes: Bool = true
     ) {
         if let saveDirectory = saveDirectory {
             self.saveDirectory = saveDirectory
@@ -172,6 +174,7 @@ public struct RecordingSettings: Codable, Equatable, Sendable {
         self.language = language
         self.modelChosenByUser = modelChosenByUser
         self.turboPromptDismissed = turboPromptDismissed
+        self.writeAINotes = writeAINotes
     }
 
     public init(from decoder: Decoder) throws {
@@ -195,6 +198,7 @@ public struct RecordingSettings: Codable, Equatable, Sendable {
         self.language = (try? c.decodeIfPresent(TranscriptionLanguage.self, forKey: .language)) ?? d.language
         self.modelChosenByUser = (try? c.decodeIfPresent(Bool.self, forKey: .modelChosenByUser)) ?? d.modelChosenByUser
         self.turboPromptDismissed = (try? c.decodeIfPresent(Bool.self, forKey: .turboPromptDismissed)) ?? d.turboPromptDismissed
+        self.writeAINotes = (try? c.decodeIfPresent(Bool.self, forKey: .writeAINotes)) ?? d.writeAINotes
     }
 
     public func movedToTurboIfUntouched() -> RecordingSettings {
