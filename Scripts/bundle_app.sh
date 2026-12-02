@@ -9,6 +9,7 @@ APP_NAME="InternalSoundRecorder"
 BUNDLE_DIR="build/${APP_NAME}.app"
 ARCHS=(--arch arm64 --arch x86_64)
 LINK_FLAGS=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker Resources/Info.plist)
+LINK_FLAGS+=(-Xlinker -platform_version -Xlinker macos -Xlinker 14.0 -Xlinker "$(xcrun --sdk macosx --show-sdk-version)")
 
 mkdir -p build
 echo "==> Building ${APP_NAME} (arm64 + x86_64)..."

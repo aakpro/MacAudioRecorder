@@ -202,4 +202,27 @@ final class TranscriptionTests: XCTestCase {
         XCTAssertNil(annotated.first?.languageCode)
         XCTAssertTrue(LanguageAnalyzer.shares(annotated).isEmpty)
     }
+
+    func testAllEnginesFailedListsEveryEngineAndSavedAppleFallsBackWhenUnavailable() async {
+        struct Boom: LocalizedError { var errorDescription: String? { "boom" } }
+        do {
+            _ = try await EngineRunner.run(steps: [.apple(locale: "en-US"), .whisper(.base)]) { _ in
+                throw Boom()
+            }
+            XCTFail("Expected allEnginesFailed")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("Apple Speech (en-US)"))
+            XCTAssertTrue(error.localizedDescription.contains("Whisper Base"))
+        }
+
+        let steps = EngineSelector.steps(
+            preferred: .apple,
+            language: .english,
+            installedModels: [.turbo],
+            preferredModel: .turbo,
+            appleSpeechAvailable: false,
+            userLocale: Locale(identifier: "en_US")
+        )
+        XCTAssertEqual(steps, [.whisper(.turbo)])
+    }
 }
