@@ -182,50 +182,14 @@ public final class SpeechTranscriptionService: @unchecked Sendable {
         }
 
         let pipe = try await Self.getWhisperKit(model: model)
-        var decodeOptions = DecodingOptions()
-        if let lang = targetLanguage, !lang.isEmpty, lang != "auto" {
-            decodeOptions.language = lang.components(separatedBy: "-").first ?? lang
-        } else if Self.isPersianOrUnsupportedLocale() {
-            decodeOptions.language = "fa"
-        } else {
-            decodeOptions.detectLanguage = true
-        }
-        decodeOptions.skipSpecialTokens = true
-        decodeOptions.wordTimestamps = true
+        let decodeOptions = WhisperDecoding.makeOptions(language: targetLanguage)
 
         let results = try await pipe.transcribe(audioPath: audioURL.path, decodeOptions: decodeOptions)
-        var fullTextParts: [String] = []
-        var allSegments: [TranscriptSegment] = []
-        var languages = Set<String>()
-
-        for res in results {
-            let cleanedResText = res.text.replacingOccurrences(of: "<\\|.*?\\|>", with: "", options: .regularExpression)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !cleanedResText.isEmpty {
-                fullTextParts.append(cleanedResText)
-            }
-            if !res.language.isEmpty {
-                languages.insert(res.language)
-            }
-            for seg in res.segments {
-                let cleanedSeg = seg.text.replacingOccurrences(of: "<\\|.*?\\|>", with: "", options: .regularExpression)
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !cleanedSeg.isEmpty else { continue }
-                let duration = max(0.1, Double(seg.end - seg.start))
-                allSegments.append(
-                    TranscriptSegment(
-                        timestamp: Double(seg.start),
-                        duration: duration,
-                        text: cleanedSeg,
-                        confidence: 1.0 - seg.noSpeechProb,
-                        languageCode: res.language
-                    )
-                )
-            }
-        }
+        let allSegments = WhisperDecoding.mapSegments(results.flatMap(\.segments))
+        let languages = Set(results.map(\.language).filter { !$0.isEmpty })
 
         return TranscriptionResult(
-            fullText: fullTextParts.joined(separator: "\n\n"),
+            fullText: allSegments.map(\.text).joined(separator: " "),
             segments: allSegments,
             detectedLanguages: Array(languages)
         )

@@ -1,4 +1,4 @@
-.PHONY: all build build-debug open run test verify check clean help
+.PHONY: all build build-debug open run test verify check eval clean help
 
 # Ensure standard Xcode toolchain is used by default to prevent Swift OSS toolchain / Apple SDK mismatch
 ifeq ($(origin TOOLCHAINS),environment)
@@ -47,6 +47,10 @@ verify:
 
 check:
 	@./Scripts/check.sh $(PHASE)
+
+MODEL ?= openai_whisper-base
+eval:
+	@./Scripts/eval/run.sh $(MODEL) $(FILES)
 
 clean:
 	@echo "==> Cleaning build artifacts..."

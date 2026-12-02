@@ -1,0 +1,63 @@
+import Foundation
+import InternalSoundRecorderCore
+
+struct EvalSegment: Encodable {
+    let start: TimeInterval
+    let end: TimeInterval
+    let text: String
+}
+
+var model = "openai_whisper-base"
+var outDir: String?
+var language = "auto"
+var files: [String] = []
+
+var i = 1
+let args = CommandLine.arguments
+while i < args.count {
+    switch args[i] {
+    case "--model":
+        i += 1
+        guard i < args.count else { fputs("Missing value for --model\n", stderr); exit(1) }
+        model = args[i]
+    case "--out":
+        i += 1
+        guard i < args.count else { fputs("Missing value for --out\n", stderr); exit(1) }
+        outDir = args[i]
+    case "--language":
+        i += 1
+        guard i < args.count else { fputs("Missing value for --language\n", stderr); exit(1) }
+        language = args[i]
+    default:
+        files.append(args[i])
+    }
+    i += 1
+}
+
+guard let outDir, !files.isEmpty else {
+    fputs("Usage: TranscribeEval [--model <id>] [--language <code>] --out <folder> <files...>\n", stderr)
+    exit(1)
+}
+
+let outURL = URL(fileURLWithPath: outDir, isDirectory: true)
+try FileManager.default.createDirectory(at: outURL, withIntermediateDirectories: true)
+
+let service = SpeechTranscriptionService()
+let encoder = JSONEncoder()
+encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+
+for path in files {
+    let fileURL = URL(fileURLWithPath: path)
+    let name = fileURL.deletingPathExtension().lastPathComponent
+    let start = Date()
+    let result = try await service.transcribeWithWhisper(
+        audioURL: fileURL,
+        model: model,
+        targetLanguage: language
+    )
+    let elapsed = Date().timeIntervalSince(start)
+    let payload = result.segments.map { EvalSegment(start: $0.timestamp, end: $0.endTimestamp, text: $0.text) }
+    try encoder.encode(payload).write(to: outURL.appendingPathComponent("\(name).json"))
+    try result.srtFormat.write(to: outURL.appendingPathComponent("\(name).srt"), atomically: true, encoding: .utf8)
+    print(String(format: "%@  segments=%d  elapsed=%.2fs", name, result.segments.count, elapsed))
+}

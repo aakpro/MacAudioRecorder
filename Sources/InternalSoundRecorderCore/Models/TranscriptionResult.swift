@@ -1,5 +1,19 @@
 import Foundation
 
+public struct TranscriptWord: Codable, Sendable, Equatable {
+    public var text: String
+    public var start: TimeInterval
+    public var end: TimeInterval
+    public var probability: Float
+
+    public init(text: String, start: TimeInterval, end: TimeInterval, probability: Float) {
+        self.text = text
+        self.start = start
+        self.end = end
+        self.probability = probability
+    }
+}
+
 public struct TranscriptSegment: Identifiable, Codable, Sendable, Equatable {
     public var id: UUID = UUID()
     public let timestamp: TimeInterval
@@ -7,6 +21,7 @@ public struct TranscriptSegment: Identifiable, Codable, Sendable, Equatable {
     public let text: String
     public var confidence: Float?
     public var languageCode: String?
+    public var words: [TranscriptWord]?
 
     public init(
         id: UUID = UUID(),
@@ -14,7 +29,8 @@ public struct TranscriptSegment: Identifiable, Codable, Sendable, Equatable {
         duration: TimeInterval,
         text: String,
         confidence: Float? = nil,
-        languageCode: String? = nil
+        languageCode: String? = nil,
+        words: [TranscriptWord]? = nil
     ) {
         self.id = id
         self.timestamp = timestamp
@@ -22,6 +38,7 @@ public struct TranscriptSegment: Identifiable, Codable, Sendable, Equatable {
         self.text = text
         self.confidence = confidence
         self.languageCode = languageCode
+        self.words = words
     }
 
     public var endTimestamp: TimeInterval {

@@ -34,6 +34,13 @@ let package = Package(
             ],
             path: "Sources/InternalSoundRecorder"
         ),
+        .executableTarget(
+            name: "TranscribeEval",
+            dependencies: [
+                "InternalSoundRecorderCore"
+            ],
+            path: "Sources/TranscribeEval"
+        ),
         .testTarget(
             name: "InternalSoundRecorderTests",
             dependencies: [
