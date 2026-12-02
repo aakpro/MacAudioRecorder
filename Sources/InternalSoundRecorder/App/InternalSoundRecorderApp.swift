@@ -42,6 +42,12 @@ struct InternalSoundRecorderApp: App {
                 Image(systemName: "waveform")
             }
         }
+        .task(priority: .utility) {
+            let preferred = WhisperModel(setting: manager.settings.whisperModel)
+            if WhisperKitModelInstaller.shared.installedFolder(for: preferred) != nil {
+                await manager.modelManager.install(preferred)
+            }
+        }
     }
 
     private func formatDuration(_ duration: TimeInterval) -> String {

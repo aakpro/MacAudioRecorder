@@ -37,6 +37,31 @@ public struct MenuBarContentView: View {
                 PermissionBannerView(permissionManager: manager.permissionManager)
             }
 
+            // Turbo Model Prompt
+            if manager.settings.transcriptionEngine == .whisper,
+               WhisperModel(setting: manager.settings.whisperModel) == .turbo,
+               manager.modelManager.state(of: .turbo) == .notInstalled,
+               !manager.settings.turboPromptDismissed {
+                HStack(spacing: 8) {
+                    Text("Better transcription: download Large v3 Turbo (1.6 GB)")
+                        .font(.caption2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Download") {
+                        Task { await manager.modelManager.install(.turbo) }
+                    }
+                    .controlSize(.mini)
+                    Button("Not now") {
+                        manager.settings.turboPromptDismissed = true
+                    }
+                    .buttonStyle(.borderless)
+                    .controlSize(.mini)
+                }
+                .padding(8)
+                .background(Color.accentColor.opacity(0.12))
+                .cornerRadius(6)
+            }
+
             // Transcription Notice / Error Banner
             if let err = manager.lastTranscriptionError {
                 HStack(alignment: .top, spacing: 6) {

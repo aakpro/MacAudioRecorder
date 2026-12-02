@@ -16,7 +16,7 @@ public final class SettingsStore: @unchecked Sendable {
               let decoded = try? JSONDecoder().decode(RecordingSettings.self, from: data) else {
             return .default
         }
-        return decoded
+        return decoded.movedToTurboIfUntouched()
     }
 
     public func save(_ settings: RecordingSettings) {

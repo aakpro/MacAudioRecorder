@@ -102,48 +102,25 @@ public final class SpeechTranscriptionService: @unchecked Sendable {
 
     // MARK: - WhisperKit Engine
 
-    private final class WhisperCache: @unchecked Sendable {
-        static let shared = WhisperCache()
-        private let queue = DispatchQueue(label: "com.internalsoundrecorder.whispercache")
-        private var kit: WhisperKit?
-        private var model: String?
-
-        func getExisting(model: String) -> WhisperKit? {
-            queue.sync {
-                if let existing = kit, self.model == model {
-                    return existing
-                }
-                return nil
-            }
-        }
-
-        func store(kit: WhisperKit, model: String) {
-            queue.sync {
-                self.kit = kit
-                self.model = model
-            }
-        }
-    }
-
-    public static func getWhisperKit(model: String = "openai_whisper-base") async throws -> WhisperKit {
-        if let existing = WhisperCache.shared.getExisting(model: model) {
-            return existing
-        }
-        let pipe = try await WhisperKit(model: model)
-        WhisperCache.shared.store(kit: pipe, model: model)
-        return pipe
-    }
-
     public func transcribeWithWhisper(
         audioURL: URL,
-        model: String = "openai_whisper-base",
-        targetLanguage: String? = nil
+        model: WhisperModel? = nil,
+        targetLanguage: String? = nil,
+        installer: WhisperKitModelInstaller = .shared
     ) async throws -> TranscriptionResult {
         guard FileManager.default.fileExists(atPath: audioURL.path) else {
             throw TranscriptionError.fileNotFound(audioURL)
         }
 
-        let pipe = try await Self.getWhisperKit(model: model)
+        let resolvedModel = model ?? .base
+        let folder: URL
+        if let installed = installer.installedFolder(for: resolvedModel) {
+            folder = installed
+        } else {
+            folder = try await installer.download(resolvedModel) { _ in }
+        }
+
+        let pipe = try await installer.pipeline(for: resolvedModel, folder: folder)
         let decodeOptions = WhisperDecoding.makeOptions(language: targetLanguage)
 
         let results = try await pipe.transcribe(audioPath: audioURL.path, decodeOptions: decodeOptions)
@@ -155,19 +132,18 @@ public final class SpeechTranscriptionService: @unchecked Sendable {
         return TranscriptionResult(
             fullText: annotated.map(\.text).joined(separator: " "),
             segments: annotated,
-            detectedLanguages: shares.map(\.code)
+            detectedLanguages: shares.map(\.code),
+            engineDescription: resolvedModel.engineName
         )
     }
 
     // MARK: - Core Transcription Engine
 
-    /// Transcribes an audio file into timestamped phrases, sentences, and structured notes.
-    /// Supports Whisper AI (Neural Engine / Persian & Multilingual) and Apple Speech with graceful fallback.
     public func transcribe(
         audioURL: URL,
         engine: TranscriptionEngine = .whisper,
         language: TranscriptionLanguage = .auto,
-        whisperModel: String = "openai_whisper-base"
+        whisperModel: WhisperModel? = nil
     ) async throws -> TranscriptionResult {
         guard FileManager.default.fileExists(atPath: audioURL.path) else {
             throw TranscriptionError.fileNotFound(audioURL)

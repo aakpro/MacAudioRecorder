@@ -131,4 +131,38 @@ final class TranscriptionTests: XCTestCase {
         XCTAssertTrue(notesContent.contains("Introduction"))
         XCTAssertTrue(notesContent.contains("Good morning team."))
     }
+
+    @MainActor
+    func testProgressAfterReadyIsIgnoredAndConcurrentInstallsDownloadOnce() async throws {
+        final class SlowInstaller: WhisperModelInstalling, @unchecked Sendable {
+            var downloads = 0
+            var lateProgress: (@Sendable (Double) -> Void)?
+
+            func installedFolder(for model: WhisperModel) -> URL? { nil }
+            func download(_ model: WhisperModel, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+                downloads += 1
+                lateProgress = progress
+                progress(0.4)
+                try? await Task.sleep(nanoseconds: 30_000_000)
+                progress(0.9)
+                return URL(fileURLWithPath: "/fake/\(model.rawValue)")
+            }
+            func prepare(_ model: WhisperModel, folder: URL) async throws {}
+            func delete(_ model: WhisperModel) throws {}
+        }
+
+        let installer = SlowInstaller()
+        let manager = WhisperModelManager(installer: installer)
+
+        async let first: Void = manager.install(.turbo)
+        async let second: Void = manager.install(.turbo)
+        _ = await (first, second)
+
+        XCTAssertEqual(installer.downloads, 1)
+        XCTAssertEqual(manager.state(of: .turbo), .ready)
+
+        installer.lateProgress?(0.2)
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        XCTAssertEqual(manager.state(of: .turbo), .ready)
+    }
 }

@@ -43,6 +43,13 @@ let outURL = URL(fileURLWithPath: outDir, isDirectory: true)
 try FileManager.default.createDirectory(at: outURL, withIntermediateDirectories: true)
 
 let service = SpeechTranscriptionService()
+let selectedModel = WhisperModel(setting: model)
+let installer = WhisperKitModelInstaller.shared
+if installer.installedFolder(for: selectedModel) == nil {
+    print("Downloading \(selectedModel.engineName)...")
+    _ = try await installer.download(selectedModel) { _ in }
+    print("Downloaded \(selectedModel.engineName).")
+}
 let encoder = JSONEncoder()
 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
 
@@ -52,7 +59,7 @@ for path in files {
     let start = Date()
     let result = try await service.transcribeWithWhisper(
         audioURL: fileURL,
-        model: model,
+        model: selectedModel,
         targetLanguage: language
     )
     let elapsed = Date().timeIntervalSince(start)

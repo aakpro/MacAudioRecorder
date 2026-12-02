@@ -33,6 +33,7 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
     }
 
     private let settingsStore: SettingsStore
+    public let modelManager: WhisperModelManager
     public let permissionManager = PermissionManager()
     public let meetingDetector = MeetingDetector()
     public let transcriptionService = SpeechTranscriptionService()
@@ -50,15 +51,20 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
     private var recordingStartTime: Date?
     private var retryCount = 0
     private let maxRetries = 3
+    private var modelCancellable: AnyCancellable?
 
     private let userDefaultsKey = "com.internalsoundrecorder.recent_recordings"
 
     public init(settingsStore: SettingsStore = SettingsStore()) {
         self.settingsStore = settingsStore
         self.settings = settingsStore.load()
+        self.modelManager = WhisperModelManager(installer: WhisperKitModelInstaller.shared)
         captureService.delegate = self
         systemMonitor.delegate = self
         loadRecentRecordings()
+        self.modelCancellable = modelManager.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
     }
 
     // MARK: - Volume Controls
@@ -245,7 +251,8 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
             let capturedMarkers = self.activeMarkers
             let service = self.transcriptionService
             let engine = self.settings.transcriptionEngine
-            let whisperModel = self.settings.whisperModel
+            let preferredModel = WhisperModel(setting: self.settings.whisperModel)
+            let whisperModel = self.modelManager.modelForTranscription(preferred: preferredModel)
             let language = self.settings.language
             let recordedAt = self.recordingStartTime
             let duration = recordedDuration
