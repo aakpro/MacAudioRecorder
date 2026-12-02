@@ -185,13 +185,15 @@ public final class SpeechTranscriptionService: @unchecked Sendable {
         let decodeOptions = WhisperDecoding.makeOptions(language: targetLanguage)
 
         let results = try await pipe.transcribe(audioPath: audioURL.path, decodeOptions: decodeOptions)
-        let allSegments = WhisperDecoding.mapSegments(results.flatMap(\.segments))
-        let languages = Set(results.map(\.language).filter { !$0.isEmpty })
+        let mapped = WhisperDecoding.mapSegments(results.flatMap(\.segments))
+        let cleaned = TranscriptPostProcessor.process(mapped)
+        let annotated = LanguageAnalyzer.annotate(cleaned)
+        let shares = LanguageAnalyzer.shares(annotated)
 
         return TranscriptionResult(
-            fullText: allSegments.map(\.text).joined(separator: " "),
-            segments: allSegments,
-            detectedLanguages: Array(languages)
+            fullText: annotated.map(\.text).joined(separator: " "),
+            segments: annotated,
+            detectedLanguages: shares.map(\.code)
         )
     }
 
@@ -439,15 +441,19 @@ public final class SpeechTranscriptionService: @unchecked Sendable {
         // 2. Plain Text Transcript: [BaseName]_Transcript.txt
         var finalTxtURL: URL? = nil
         let txtURL = parentDir.appendingPathComponent("\(baseFilename)_Transcript.txt")
-        if !result.fullText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            try result.fullText.write(to: txtURL, atomically: true, encoding: .utf8)
+        let plainTranscript = result.segments.isEmpty ? result.fullText : TranscriptFormatter.plainText(result.segments)
+        if !plainTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            try plainTranscript.write(to: txtURL, atomically: true, encoding: .utf8)
             finalTxtURL = txtURL
         }
 
         // 3. Structured Markdown Meeting Notes: [BaseName]_Notes.md
         // ALWAYS generated even if speech recognition is empty, ensuring markers & metadata are preserved!
         let notesURL = parentDir.appendingPathComponent("\(baseFilename)_Notes.md")
-        let langName = result.detectedLanguages.first.flatMap { Locale.current.localizedString(forIdentifier: $0) }
+        let shares = LanguageAnalyzer.shares(result.segments)
+        let langName = shares.isEmpty
+            ? result.detectedLanguages.first.flatMap { Locale.current.localizedString(forIdentifier: $0) }
+            : LanguageAnalyzer.label(shares)
         let notesContent = result.markdownMeetingNotes(
             recordingName: audioURL.lastPathComponent,
             markers: markers,
