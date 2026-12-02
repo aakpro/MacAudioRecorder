@@ -35,6 +35,25 @@ final class TranscriptionTests: XCTestCase {
         XCTAssertEqual(cards.first?.lines, [longWord])
     }
 
+    func testCleaningPreservesTimesAndIDs() {
+        let id = UUID()
+        let seg = TranscriptSegment(id: id, timestamp: 12.5, duration: 3.25, text: ">> [inaudible] hello world")
+        let out = TranscriptPostProcessor.process([seg])
+        XCTAssertEqual(out.count, 1)
+        XCTAssertEqual(out.first?.id, id)
+        XCTAssertEqual(out.first?.timestamp, 12.5)
+        XCTAssertEqual(out.first?.duration, 3.25)
+    }
+
+    func testHallucinationsOnlyTranscriptBecomesEmpty() {
+        let segs = [
+            TranscriptSegment(timestamp: 0, duration: 2, text: "Thank you for watching."),
+            TranscriptSegment(timestamp: 2, duration: 2, text: "Sous-titrage Société Radio-Canada"),
+            TranscriptSegment(timestamp: 4, duration: 2, text: "[BLANK_AUDIO]")
+        ]
+        XCTAssertTrue(TranscriptPostProcessor.process(segs).isEmpty)
+    }
+
     func testMarkdownMeetingNotesWithMarkers() {
         let markers = [
             MarkerItem(timestamp: 10, label: "Quarterly Target"),
