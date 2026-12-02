@@ -132,10 +132,9 @@ public enum SubtitleBuilder {
     }
 
     private static func extractTokens(from segments: [TranscriptSegment]) -> [Token] {
-        let sorted = segments.sorted { $0.timestamp < $1.timestamp }
         var raw: [Token] = []
 
-        for seg in sorted {
+        for seg in segments {
             if let words = seg.words, !words.isEmpty {
                 for (idx, w) in words.enumerated() {
                     let startsWithSpace = w.text.first?.isWhitespace ?? false
