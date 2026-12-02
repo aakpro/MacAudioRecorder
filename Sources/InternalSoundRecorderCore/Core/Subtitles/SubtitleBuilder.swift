@@ -135,6 +135,7 @@ public enum SubtitleBuilder {
         var raw: [Token] = []
 
         for seg in segments {
+            guard seg.isGap != true else { continue }
             if let words = seg.words, !words.isEmpty {
                 for (idx, w) in words.enumerated() {
                     let startsWithSpace = w.text.first?.isWhitespace ?? false
