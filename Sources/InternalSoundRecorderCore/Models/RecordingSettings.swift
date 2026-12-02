@@ -108,7 +108,7 @@ public enum RecordingQuality: String, Codable, CaseIterable, Identifiable, Senda
     }
 }
 
-public struct RecordingSettings: Codable, Sendable {
+public struct RecordingSettings: Codable, Equatable, Sendable {
     public var saveDirectory: URL
     public var audioFormat: AudioFormat
     public var sampleRate: Double
@@ -124,8 +124,8 @@ public struct RecordingSettings: Codable, Sendable {
     public var autoTranscribe: Bool
     public var transcriptionEngine: TranscriptionEngine
     public var whisperModel: String
-    public var transcriptionPrimaryLocale: String
-    public var transcriptionSecondaryLocale: String?
+    public var language: TranscriptionLanguage
+    public var modelChosenByUser: Bool
 
     public init(
         saveDirectory: URL? = nil,
@@ -143,8 +143,8 @@ public struct RecordingSettings: Codable, Sendable {
         autoTranscribe: Bool = true,
         transcriptionEngine: TranscriptionEngine = .whisper,
         whisperModel: String = "openai_whisper-base",
-        transcriptionPrimaryLocale: String = "auto",
-        transcriptionSecondaryLocale: String? = nil
+        language: TranscriptionLanguage = .auto,
+        modelChosenByUser: Bool = false
     ) {
         if let saveDirectory = saveDirectory {
             self.saveDirectory = saveDirectory
@@ -167,8 +167,30 @@ public struct RecordingSettings: Codable, Sendable {
         self.autoTranscribe = autoTranscribe
         self.transcriptionEngine = transcriptionEngine
         self.whisperModel = whisperModel
-        self.transcriptionPrimaryLocale = transcriptionPrimaryLocale
-        self.transcriptionSecondaryLocale = transcriptionSecondaryLocale
+        self.language = language
+        self.modelChosenByUser = modelChosenByUser
+    }
+
+    public init(from decoder: Decoder) throws {
+        let d = RecordingSettings.default
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.saveDirectory = (try? c.decodeIfPresent(URL.self, forKey: .saveDirectory)) ?? d.saveDirectory
+        self.audioFormat = (try? c.decodeIfPresent(AudioFormat.self, forKey: .audioFormat)) ?? d.audioFormat
+        self.sampleRate = (try? c.decodeIfPresent(Double.self, forKey: .sampleRate)) ?? d.sampleRate
+        self.channelCount = (try? c.decodeIfPresent(Int.self, forKey: .channelCount)) ?? d.channelCount
+        self.fragmentIntervalSeconds = (try? c.decodeIfPresent(Double.self, forKey: .fragmentIntervalSeconds)) ?? d.fragmentIntervalSeconds
+        self.aacBitRate = (try? c.decodeIfPresent(Int.self, forKey: .aacBitRate)) ?? d.aacBitRate
+        self.includeMicrophone = (try? c.decodeIfPresent(Bool.self, forKey: .includeMicrophone)) ?? d.includeMicrophone
+        self.systemVolume = (try? c.decodeIfPresent(Float.self, forKey: .systemVolume)) ?? d.systemVolume
+        self.microphoneVolume = (try? c.decodeIfPresent(Float.self, forKey: .microphoneVolume)) ?? d.microphoneVolume
+        self.stemMode = (try? c.decodeIfPresent(StemRecordingMode.self, forKey: .stemMode)) ?? d.stemMode
+        self.targetMode = (try? c.decodeIfPresent(CaptureTargetMode.self, forKey: .targetMode)) ?? d.targetMode
+        self.targetAppBundleIDs = (try? c.decodeIfPresent([String].self, forKey: .targetAppBundleIDs)) ?? d.targetAppBundleIDs
+        self.autoTranscribe = (try? c.decodeIfPresent(Bool.self, forKey: .autoTranscribe)) ?? d.autoTranscribe
+        self.transcriptionEngine = (try? c.decodeIfPresent(TranscriptionEngine.self, forKey: .transcriptionEngine)) ?? d.transcriptionEngine
+        self.whisperModel = (try? c.decodeIfPresent(String.self, forKey: .whisperModel)) ?? d.whisperModel
+        self.language = (try? c.decodeIfPresent(TranscriptionLanguage.self, forKey: .language)) ?? d.language
+        self.modelChosenByUser = (try? c.decodeIfPresent(Bool.self, forKey: .modelChosenByUser)) ?? d.modelChosenByUser
     }
 
     public var quality: RecordingQuality {

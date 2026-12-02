@@ -28,8 +28,11 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
     @Published public private(set) var lastDroppedMarker: MarkerItem?
     @Published public private(set) var isTranscribing: Bool = false
     @Published public private(set) var lastTranscriptionError: String? = nil
-    @Published public var settings: RecordingSettings = .default
+    @Published public var settings: RecordingSettings {
+        didSet { settingsStore.save(settings) }
+    }
 
+    private let settingsStore: SettingsStore
     public let permissionManager = PermissionManager()
     public let meetingDetector = MeetingDetector()
     public let transcriptionService = SpeechTranscriptionService()
@@ -50,7 +53,9 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
 
     private let userDefaultsKey = "com.internalsoundrecorder.recent_recordings"
 
-    public init() {
+    public init(settingsStore: SettingsStore = SettingsStore()) {
+        self.settingsStore = settingsStore
+        self.settings = settingsStore.load()
         captureService.delegate = self
         systemMonitor.delegate = self
         loadRecentRecordings()
@@ -104,8 +109,8 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
             _ = await permissionManager.requestSpeechRecognitionPermission()
         }
 
-        let timestamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
-        let baseFilename = "SystemRecording_\(timestamp)"
+        let start = Date()
+        let baseFilename = RecordingNaming.baseName(start: start)
         let outputURL = settings.saveDirectory.appendingPathComponent("\(baseFilename).\(settings.audioFormat.fileExtension)")
 
         do {
@@ -139,7 +144,7 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
             self.lastDroppedMarker = nil
             self.pause.reset()
             self.retryCount = 0
-            self.recordingStartTime = Date()
+            self.recordingStartTime = start
 
             let meter = self.levelMeter
 
@@ -241,8 +246,8 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
             let service = self.transcriptionService
             let engine = self.settings.transcriptionEngine
             let whisperModel = self.settings.whisperModel
-            let primaryLocale = self.settings.transcriptionPrimaryLocale
-            let secondaryLocale = self.settings.transcriptionSecondaryLocale
+            let language = self.settings.language
+            let recordedAt = self.recordingStartTime
             let duration = recordedDuration
 
             Task {
@@ -250,15 +255,15 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
                     let result = try await service.transcribe(
                         audioURL: finalURL,
                         engine: engine,
-                        primaryLocaleID: primaryLocale,
-                        secondaryLocaleID: secondaryLocale,
+                        language: language,
                         whisperModel: whisperModel
                     )
                     try service.exportCompanionArtifacts(
                         for: finalURL,
                         result: result,
                         markers: capturedMarkers,
-                        audioDuration: duration
+                        audioDuration: duration,
+                        recordedAt: recordedAt
                     )
                     await MainActor.run { [weak self] in
                         guard let self = self else { return }
@@ -275,7 +280,8 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
                         for: finalURL,
                         result: emptyResult,
                         markers: capturedMarkers,
-                        audioDuration: duration
+                        audioDuration: duration,
+                        recordedAt: recordedAt
                     )
                     await MainActor.run { [weak self] in
                         guard let self = self else { return }
@@ -324,7 +330,7 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
         // 1. Text Summary
         var txtContent = "MacAudioRecorder — Meeting Markers\n"
         txtContent += "Recording: \(audioURL.lastPathComponent)\n"
-        txtContent += "Date: \(Date().formatted())\n"
+        txtContent += "Date: \(RecordingNaming.displayDate(recordingStartTime ?? Date()))\n"
         txtContent += "Total Markers: \(activeMarkers.count)\n"
         txtContent += "----------------------------------------\n\n"
         for m in activeMarkers {

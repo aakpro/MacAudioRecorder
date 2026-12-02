@@ -95,24 +95,6 @@ final class TranscriptionTests: XCTestCase {
         XCTAssertTrue(notes.contains("No spoken dialogue was detected"))
     }
 
-    func testSpeechTranscriptionServiceInitializationAndLocales() {
-        let service = SpeechTranscriptionService()
-        XCTAssertNotNil(service)
-
-        let supported = SpeechTranscriptionService.supportedLanguages()
-        XCTAssertFalse(supported.isEmpty)
-
-        let autoResolved = SpeechTranscriptionService.resolveLocaleIdentifier("auto")
-        XCTAssertFalse(autoResolved.isEmpty)
-
-        // Verify Persian detection
-        let isPersian = SpeechTranscriptionService.isPersianOrUnsupportedLocale(Locale(identifier: "fa_IR"))
-        XCTAssertTrue(isPersian)
-
-        let isEnglish = SpeechTranscriptionService.isPersianOrUnsupportedLocale(Locale(identifier: "en_US"))
-        XCTAssertFalse(isEnglish)
-    }
-
     func testExportCompanionArtifactsStandardFileNaming() throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("ISR_ArtifactTests_\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
