@@ -30,16 +30,6 @@ private final class RecognitionContext: @unchecked Sendable {
     }
 }
 
-public struct SupportedLanguage: Identifiable, Sendable, Hashable {
-    public let id: String // e.g. "en-US", "de-DE", "fr-FR"
-    public let displayName: String // e.g. "English (United States)"
-
-    public init(id: String, displayName: String) {
-        self.id = id
-        self.displayName = displayName
-    }
-}
-
 public enum TranscriptionError: LocalizedError {
     case recognizerUnavailable(String)
     case onDeviceRecognitionUnavailable(String)
@@ -72,23 +62,6 @@ public final class SpeechTranscriptionService: @unchecked Sendable {
 
     // MARK: - Supported Locales Discovery
 
-    /// Returns all locales currently supported by Apple's Speech Recognizer on this Mac,
-    /// sorted alphabetically with human-readable localized language names.
-    public static func supportedLanguages() -> [SupportedLanguage] {
-        let locales = SFSpeechRecognizer.supportedLocales()
-        var items: [SupportedLanguage] = []
-
-        for loc in locales {
-            let identifier = loc.identifier
-            let name = Locale.current.localizedString(forIdentifier: identifier)
-                ?? loc.localizedString(forIdentifier: identifier)
-                ?? identifier
-            items.append(SupportedLanguage(id: identifier, displayName: name))
-        }
-
-        return items.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
-    }
-
     /// Resolves the best available locale identifier given a preferred ID or "auto"
     public static func resolveLocaleIdentifier(_ preferred: String) -> String {
         let supported = SFSpeechRecognizer.supportedLocales().map { $0.identifier }
@@ -111,17 +84,6 @@ public final class SpeechTranscriptionService: @unchecked Sendable {
 
         // Default fallback
         return "en-US"
-    }
-
-    /// Checks if the user's system locale is Persian (Farsi) or another unsupported locale
-    public static func isPersianOrUnsupportedLocale(_ locale: Locale = .current) -> Bool {
-        let code = locale.language.languageCode?.identifier.lowercased() ?? ""
-        if code == "fa" || code == "pes" || code == "per" {
-            return true
-        }
-        let sysID = locale.identifier.replacingOccurrences(of: "_", with: "-")
-        let supported = SFSpeechRecognizer.supportedLocales().map { $0.identifier }
-        return !supported.contains(sysID) && !supported.contains { $0.hasPrefix("\(code)-") }
     }
 
     // MARK: - Permissions
@@ -204,8 +166,7 @@ public final class SpeechTranscriptionService: @unchecked Sendable {
     public func transcribe(
         audioURL: URL,
         engine: TranscriptionEngine = .whisper,
-        primaryLocaleID: String = "auto",
-        secondaryLocaleID: String? = nil,
+        language: TranscriptionLanguage = .auto,
         whisperModel: String = "openai_whisper-base"
     ) async throws -> TranscriptionResult {
         guard FileManager.default.fileExists(atPath: audioURL.path) else {
@@ -217,32 +178,41 @@ public final class SpeechTranscriptionService: @unchecked Sendable {
                 return try await transcribeWithWhisper(
                     audioURL: audioURL,
                     model: whisperModel,
-                    targetLanguage: primaryLocaleID
+                    targetLanguage: language.whisperCode
                 )
             } catch {
                 // If WhisperKit encounters an issue, fallback to Apple Speech
                 return try await transcribeWithAppleSpeech(
                     audioURL: audioURL,
-                    primaryLocaleID: primaryLocaleID,
-                    secondaryLocaleID: secondaryLocaleID
+                    language: language
                 )
             }
         } else {
             return try await transcribeWithAppleSpeech(
                 audioURL: audioURL,
-                primaryLocaleID: primaryLocaleID,
-                secondaryLocaleID: secondaryLocaleID
+                language: language
             )
         }
     }
 
     public func transcribeWithAppleSpeech(
         audioURL: URL,
-        primaryLocaleID: String = "auto",
-        secondaryLocaleID: String? = nil
+        language: TranscriptionLanguage = .auto
     ) async throws -> TranscriptionResult {
         guard FileManager.default.fileExists(atPath: audioURL.path) else {
             throw TranscriptionError.fileNotFound(audioURL)
+        }
+
+        let resolvedPrimary: String
+        switch language {
+        case .english:
+            resolvedPrimary = "en-US"
+        case .german:
+            resolvedPrimary = "de-DE"
+        case .auto:
+            resolvedPrimary = Self.resolveLocaleIdentifier("auto")
+        case .farsi:
+            throw TranscriptionError.unsupportedLanguage("Farsi")
         }
 
         // Check or request speech recognition permission
@@ -252,7 +222,6 @@ public final class SpeechTranscriptionService: @unchecked Sendable {
             guard granted else { throw TranscriptionError.notAuthorized }
         }
 
-        let resolvedPrimary = Self.resolveLocaleIdentifier(primaryLocaleID)
         guard let primaryRecognizer = SFSpeechRecognizer(locale: Locale(identifier: resolvedPrimary)),
               primaryRecognizer.isAvailable else {
             throw TranscriptionError.recognizerUnavailable(resolvedPrimary)
@@ -260,31 +229,10 @@ public final class SpeechTranscriptionService: @unchecked Sendable {
 
         // Execute primary recognition pass
         do {
-            let result = try await executeRecognitionTask(
+            return try await executeRecognitionTask(
                 audioURL: audioURL,
                 recognizer: primaryRecognizer
             )
-
-            // If primary pass produced substantial text, return result
-            if !result.segments.isEmpty {
-                return result
-            }
-
-            // If primary yielded empty text and a secondary locale is configured, attempt secondary pass
-            if let secID = secondaryLocaleID, !secID.isEmpty, secID != "none" && secID != resolvedPrimary {
-                let resolvedSec = Self.resolveLocaleIdentifier(secID)
-                if let secRecognizer = SFSpeechRecognizer(locale: Locale(identifier: resolvedSec)), secRecognizer.isAvailable {
-                    let secResult = try? await executeRecognitionTask(
-                        audioURL: audioURL,
-                        recognizer: secRecognizer
-                    )
-                    if let s = secResult, !s.segments.isEmpty {
-                        return s
-                    }
-                }
-            }
-
-            return result
         } catch {
             // Handle silence or no speech detected (kAFAssistantErrorDomain Code=1110)
             let nsError = error as NSError
@@ -422,7 +370,8 @@ public final class SpeechTranscriptionService: @unchecked Sendable {
         for audioURL: URL,
         result: TranscriptionResult,
         markers: [MarkerItem] = [],
-        audioDuration: TimeInterval? = nil
+        audioDuration: TimeInterval? = nil,
+        recordedAt: Date? = nil
     ) throws -> (srtURL: URL?, notesURL: URL, transcriptURL: URL?) {
         let parentDir = audioURL.deletingLastPathComponent()
         let baseFilename = audioURL.deletingPathExtension().lastPathComponent
@@ -458,7 +407,8 @@ public final class SpeechTranscriptionService: @unchecked Sendable {
             recordingName: audioURL.lastPathComponent,
             markers: markers,
             audioDuration: audioDuration,
-            languageName: langName
+            languageName: langName,
+            recordedAt: recordedAt
         )
         try notesContent.write(to: notesURL, atomically: true, encoding: .utf8)
 

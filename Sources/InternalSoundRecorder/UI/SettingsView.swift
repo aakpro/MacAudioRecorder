@@ -142,6 +142,9 @@ public struct SettingsView: View {
                                 Text("Small (~400MB - High Precision)").tag("openai_whisper-small")
                             }
                             .pickerStyle(.menu)
+                            .onChange(of: manager.settings.whisperModel) { _, _ in
+                                manager.settings.modelChosenByUser = true
+                            }
                         }
                     } else {
                         // Speech Recognition Permission Check (Apple Engine only)
@@ -163,56 +166,32 @@ public struct SettingsView: View {
                             .background(Color.yellow.opacity(0.12))
                             .cornerRadius(6)
                         }
-
-                        // Unsupported System Locale Notice (e.g. Persian)
-                        if SpeechTranscriptionService.isPersianOrUnsupportedLocale() {
-                            HStack(alignment: .top, spacing: 6) {
-                                Image(systemName: "info.circle.fill")
-                                    .foregroundColor(.orange)
-                                    .font(.caption)
-                                Text("Note: Persian (Farsi) is not natively supported by Apple's Speech Framework. Switch to Whisper AI above or select a supported meeting language.")
-                                    .font(.caption2)
-                                    .foregroundColor(.secondary)
-                            }
-                            .padding(8)
-                            .background(Color.orange.opacity(0.12))
-                            .cornerRadius(6)
-                        }
                     }
 
-                    // Primary Language Picker
+                    // Language Picker
                     HStack {
-                        Text("Primary Language:")
+                        Text("Language:")
                             .font(.caption.bold())
                             .frame(width: 140, alignment: .leading)
 
-                        Picker("", selection: $manager.settings.transcriptionPrimaryLocale) {
-                            Text("Auto-detect / System Locale").tag("auto")
-                            Divider()
-                            ForEach(SpeechTranscriptionService.supportedLanguages()) { lang in
-                                Text(lang.displayName).tag(lang.id)
+                        Picker("", selection: $manager.settings.language) {
+                            ForEach(TranscriptionLanguage.allCases) { lang in
+                                Text(lang.displayName).tag(lang)
                             }
                         }
                         .pickerStyle(.menu)
                     }
 
-                    // Secondary Language Picker (for bilingual/multilingual meetings)
-                    HStack {
-                        Text("Secondary Language:")
-                            .font(.caption.bold())
-                            .frame(width: 140, alignment: .leading)
+                    if manager.settings.language != .auto {
+                        Text("Speech in other languages will be translated or skipped.")
+                            .font(.system(size: 10))
+                            .foregroundColor(.secondary)
+                    }
 
-                        Picker("", selection: Binding(
-                            get: { manager.settings.transcriptionSecondaryLocale ?? "none" },
-                            set: { manager.settings.transcriptionSecondaryLocale = ($0 == "none" ? nil : $0) }
-                        )) {
-                            Text("None (Single Language)").tag("none")
-                            Divider()
-                            ForEach(SpeechTranscriptionService.supportedLanguages()) { lang in
-                                Text(lang.displayName).tag(lang.id)
-                            }
-                        }
-                        .pickerStyle(.menu)
+                    if manager.settings.transcriptionEngine == .apple && manager.settings.language == .farsi {
+                        Text("Apple Speech does not support Farsi. Use Whisper.")
+                            .font(.caption2)
+                            .foregroundColor(.orange)
                     }
                 }
                 .padding(10)

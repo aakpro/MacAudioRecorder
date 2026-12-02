@@ -76,4 +76,20 @@ final class RecordingSessionTests: XCTestCase {
         XCTAssertEqual(decoded.channelCount, 1)
         XCTAssertEqual(decoded.aacBitRate, 96_000)
     }
+
+    func testFreshSettingsStoreLeavesRecentRecordingsUntouched() throws {
+        let suite = "P06_Recent_\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let recentKey = "com.internalsoundrecorder.recent_recordings"
+        let sentinel = Data("[\"sentinel\"]".utf8)
+        defaults.set(sentinel, forKey: recentKey)
+
+        let store = SettingsStore(defaults: defaults)
+        _ = store.load()
+        store.save(.default)
+
+        XCTAssertEqual(defaults.data(forKey: recentKey), sentinel)
+    }
 }
