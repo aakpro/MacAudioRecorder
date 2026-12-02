@@ -191,6 +191,10 @@ public struct SettingsView: View {
                             .font(.caption2)
                             .foregroundColor(.orange)
                     }
+
+                    Toggle("Write a summary with Apple Intelligence (macOS 26+)", isOn: $manager.settings.writeAINotes)
+                        .font(.caption)
+                        .disabled(!Self.supportsMacOS26)
                 }
                 .padding(10)
                 .background(Color.secondary.opacity(0.06))
@@ -404,6 +408,11 @@ public struct SettingsView: View {
                 .controlSize(.small)
             }
         }
+    }
+
+    private static var supportsMacOS26: Bool {
+        if #available(macOS 26.0, *) { return true }
+        return false
     }
 
     private func selectSaveDirectory() {

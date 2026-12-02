@@ -225,4 +225,45 @@ final class TranscriptionTests: XCTestCase {
         )
         XCTAssertEqual(steps, [.whisper(.turbo)])
     }
+
+    func testDuplicateActionItemsAreMergedAndOutsideMarkersAppearOnce() async {
+        final class DuplicateModel: NotesModel, @unchecked Sendable {
+            let maxChunkCharacters = 120
+            func summarize(chunk: String, languageCode: String) async throws -> ChunkNotes {
+                ChunkNotes(
+                    summary: ["Summary"],
+                    decisions: [],
+                    actionItems: [NotesActionItem(task: "Send the report!", owner: nil, timestamp: nil)],
+                    openQuestions: [],
+                    topics: []
+                )
+            }
+            func condense(_ bullets: [String], to maximum: Int, languageCode: String) async throws -> [String] {
+                Array(bullets.prefix(maximum))
+            }
+        }
+
+        let segments = [
+            TranscriptSegment(timestamp: 10, duration: 10, text: "First long segment discussing the quarterly report."),
+            TranscriptSegment(timestamp: 50, duration: 10, text: "Second long segment discussing the quarterly report.")
+        ]
+        let markers = [
+            MarkerItem(timestamp: 2.0, label: "BeforeStart"),
+            MarkerItem(timestamp: 120.0, label: "AfterEnd")
+        ]
+
+        let chunks = NotesChunker.chunks(segments, markers: markers, maxCharacters: 120)
+        XCTAssertEqual(chunks.filter { $0.text.contains("BeforeStart") }.count, 1)
+        XCTAssertEqual(chunks.filter { $0.text.contains("AfterEnd") }.count, 1)
+
+        let outcome = await MeetingNotesGenerator(model: DuplicateModel()).generate(
+            segments: segments,
+            markers: markers,
+            languageCode: "en"
+        )
+        guard case .notes(let notes) = outcome else {
+            return XCTFail("Expected notes")
+        }
+        XCTAssertEqual(notes.actionItems.count, 1)
+    }
 }

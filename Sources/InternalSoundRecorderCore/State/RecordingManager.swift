@@ -27,6 +27,7 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
     @Published public private(set) var activeMarkers: [MarkerItem] = []
     @Published public private(set) var lastDroppedMarker: MarkerItem?
     @Published public private(set) var isTranscribing: Bool = false
+    @Published public private(set) var isWritingNotes: Bool = false
     @Published public private(set) var lastTranscriptionError: String? = nil
     @Published public var settings: RecordingSettings {
         didSet { settingsStore.save(settings) }
@@ -249,6 +250,7 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
             let preferredModel = WhisperModel(setting: self.settings.whisperModel)
             let whisperModel = self.modelManager.modelForTranscription(preferred: preferredModel)
             let language = self.settings.language
+            let writeAINotes = self.settings.writeAINotes
             let recordedAt = self.recordingStartTime
             let duration = recordedDuration
 
@@ -260,7 +262,7 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
                         language: language,
                         whisperModel: whisperModel
                     )
-                    try service.exportCompanionArtifacts(
+                    let exported = try service.exportCompanionArtifacts(
                         for: finalURL,
                         result: result,
                         markers: capturedMarkers,
@@ -277,6 +279,56 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
                         }
                         self.loadRecentRecordings()
                         self.objectWillChange.send()
+                    }
+
+                    await MainActor.run { [weak self] in
+                        self?.isWritingNotes = true
+                    }
+                    let shares = LanguageAnalyzer.shares(result.segments)
+                    let notesLangCode = shares.first?.code ?? language.whisperCode ?? "en"
+                    let langLabel = shares.isEmpty ? nil : LanguageAnalyzer.label(shares)
+                    let header = NotesHeader(
+                        recordingName: finalURL.lastPathComponent,
+                        recordedAt: recordedAt,
+                        duration: duration,
+                        languages: langLabel,
+                        engine: result.engineDescription,
+                        coverage: result.coverage
+                    )
+                    let outcome: NotesOutcome
+                    if !writeAINotes {
+                        outcome = .unavailable(reason: "Turned off in Settings.")
+                    } else if #available(macOS 26.0, *) {
+                        #if canImport(FoundationModels)
+                        switch AppleNotesModel.create(languageCode: notesLangCode) {
+                        case .success(let model):
+                            outcome = await MeetingNotesGenerator(model: model).generate(
+                                segments: result.segments,
+                                markers: capturedMarkers,
+                                languageCode: notesLangCode
+                            )
+                        case .failure(let err):
+                            if case .unavailable(let reason) = err {
+                                outcome = .unavailable(reason: reason)
+                            } else {
+                                outcome = .unavailable(reason: "Apple Intelligence is unavailable.")
+                            }
+                        }
+                        #else
+                        outcome = .unavailable(reason: "Apple Intelligence is not available in this build.")
+                        #endif
+                    } else {
+                        outcome = .unavailable(reason: "Needs macOS 26 or later.")
+                    }
+                    let aiMarkdown = NotesRenderer.markdown(
+                        header: header,
+                        outcome: outcome,
+                        segments: result.segments,
+                        markers: capturedMarkers
+                    )
+                    try? aiMarkdown.write(to: exported.notesURL, atomically: true, encoding: .utf8)
+                    await MainActor.run { [weak self] in
+                        self?.isWritingNotes = false
                     }
                 } catch {
                     let errorMsg = error.localizedDescription

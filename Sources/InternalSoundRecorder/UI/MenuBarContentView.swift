@@ -185,6 +185,17 @@ public struct MenuBarContentView: View {
             .padding(.vertical, 2)
             .background(Color.purple.opacity(0.15))
             .cornerRadius(4)
+        } else if manager.isWritingNotes {
+            HStack(spacing: 4) {
+                ProgressView().controlSize(.mini)
+                Text("WRITING NOTES…")
+                    .font(.caption2.weight(.bold))
+                    .foregroundColor(.blue)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Color.blue.opacity(0.15))
+            .cornerRadius(4)
         } else {
             switch manager.status {
             case .idle:
