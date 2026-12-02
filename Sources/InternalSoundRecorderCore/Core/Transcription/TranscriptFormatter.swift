@@ -12,6 +12,16 @@ public enum TranscriptFormatter {
         var paragraphHeader = ""
 
         for (i, seg) in segments.enumerated() {
+            if seg.isGap == true {
+                if !currentTexts.isEmpty {
+                    paragraphs.append("\(paragraphHeader)\(currentTexts.joined(separator: " "))")
+                    currentTexts.removeAll(keepingCapacity: true)
+                }
+                paragraphs.append("⚠️ [\(formatGapTimestamp(seg.timestamp))–\(formatGapTimestamp(seg.endTimestamp)) — speech not transcribed]")
+                prevEnd = seg.endTimestamp
+                continue
+            }
+
             let trimmed = seg.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { continue }
 
@@ -63,5 +73,16 @@ public enum TranscriptFormatter {
         let minutes = (total % 3600) / 60
         let seconds = total % 60
         return String(format: "%02d:%02d:%02d", hours, minutes, seconds)
+    }
+
+    private static func formatGapTimestamp(_ time: TimeInterval) -> String {
+        let total = Int(max(0, time))
+        let hours = total / 3600
+        let minutes = (total % 3600) / 60
+        let seconds = total % 60
+        if hours > 0 {
+            return String(format: "%02d:%02d:%02d", hours, minutes, seconds)
+        }
+        return String(format: "%02d:%02d", minutes, seconds)
     }
 }

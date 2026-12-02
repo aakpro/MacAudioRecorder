@@ -13,10 +13,13 @@ public struct LanguageShare: Equatable, Sendable {
 
 public enum LanguageAnalyzer {
     public static func annotate(_ segments: [TranscriptSegment]) -> [TranscriptSegment] {
-        var detected: [String?] = segments.map { detectLanguage(for: $0.text) }
+        var detected: [String?] = segments.map { seg in
+            seg.isGap == true ? nil : detectLanguage(for: seg.text)
+        }
 
         var lastKnown: String?
         for i in detected.indices {
+            guard segments[i].isGap != true else { continue }
             if let lang = detected[i] {
                 lastKnown = lang
             } else if let prev = lastKnown {
@@ -25,14 +28,14 @@ public enum LanguageAnalyzer {
         }
 
         if let firstKnown = detected.compactMap({ $0 }).first {
-            for i in detected.indices where detected[i] == nil {
+            for i in detected.indices where segments[i].isGap != true && detected[i] == nil {
                 detected[i] = firstKnown
             }
         }
 
         return segments.enumerated().map { idx, seg in
             var copy = seg
-            copy.languageCode = detected[idx]
+            copy.languageCode = seg.isGap == true ? nil : detected[idx]
             return copy
         }
     }
@@ -42,7 +45,7 @@ public enum LanguageAnalyzer {
         var sum: TimeInterval = 0
 
         for seg in segments {
-            guard let code = seg.languageCode, !code.isEmpty else { continue }
+            guard seg.isGap != true, let code = seg.languageCode, !code.isEmpty else { continue }
             let dur = max(0, seg.duration)
             guard dur > 0 else { continue }
             totals[code, default: 0] += dur

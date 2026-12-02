@@ -22,6 +22,7 @@ public struct TranscriptSegment: Identifiable, Codable, Sendable, Equatable {
     public var confidence: Float?
     public var languageCode: String?
     public var words: [TranscriptWord]?
+    public var isGap: Bool?
 
     public init(
         id: UUID = UUID(),
@@ -30,7 +31,8 @@ public struct TranscriptSegment: Identifiable, Codable, Sendable, Equatable {
         text: String,
         confidence: Float? = nil,
         languageCode: String? = nil,
-        words: [TranscriptWord]? = nil
+        words: [TranscriptWord]? = nil,
+        isGap: Bool? = nil
     ) {
         self.id = id
         self.timestamp = timestamp
@@ -39,6 +41,7 @@ public struct TranscriptSegment: Identifiable, Codable, Sendable, Equatable {
         self.confidence = confidence
         self.languageCode = languageCode
         self.words = words
+        self.isGap = isGap
     }
 
     public var endTimestamp: TimeInterval {
@@ -73,17 +76,20 @@ public struct TranscriptionResult: Sendable {
     public let segments: [TranscriptSegment]
     public let detectedLanguages: [String]
     public let engineDescription: String?
+    public let coverage: Double?
 
     public init(
         fullText: String,
         segments: [TranscriptSegment],
         detectedLanguages: [String] = [],
-        engineDescription: String? = nil
+        engineDescription: String? = nil,
+        coverage: Double? = nil
     ) {
         self.fullText = fullText
         self.segments = segments
         self.detectedLanguages = detectedLanguages
         self.engineDescription = engineDescription
+        self.coverage = coverage
     }
 
     // MARK: - SubRip (.srt) Output
@@ -124,6 +130,9 @@ public struct TranscriptionResult: Sendable {
         if let engineDescription, !engineDescription.isEmpty {
             md += "**Engine**: \(engineDescription)\n"
         }
+        if let coverage {
+            md += "**Speech transcribed**: \(Int((coverage * 100.0).rounded()))%\n"
+        }
         md += "\n---\n\n"
 
         // 1. Key Discussion Markers Section
@@ -158,7 +167,12 @@ public struct TranscriptionResult: Sendable {
                     currentBlockTime = segment.timestamp
                     currentBlockText.removeAll(keepingCapacity: true)
                 }
-                currentBlockText.append(segment.text)
+                if segment.isGap == true {
+                    let line = "⚠️ [\(formatBlockTimestamp(segment.timestamp))–\(formatBlockTimestamp(segment.endTimestamp)) — speech not transcribed]"
+                    currentBlockText.append("\n\n\(line)\n\n")
+                } else {
+                    currentBlockText.append(segment.text)
+                }
             }
 
             if !currentBlockText.isEmpty {

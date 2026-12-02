@@ -102,6 +102,42 @@ public final class SpeechTranscriptionService: @unchecked Sendable {
 
     // MARK: - WhisperKit Engine
 
+    private struct WhisperSpanTranscriber: SpanTranscribing, @unchecked Sendable {
+        let audioURL: URL
+        let pipe: WhisperKit
+        let decodeOptions: DecodingOptions
+
+        func transcribe(start: Double, end: Double) async throws -> [TranscriptSegment] {
+            let samples = try AudioProcessor.loadAudioAsFloatArray(
+                fromPath: audioURL.path,
+                startTime: start,
+                endTime: end
+            )
+            let results = try await pipe.transcribe(audioArray: samples, decodeOptions: decodeOptions)
+            let mapped = WhisperDecoding.mapSegments(results.flatMap(\.segments))
+            return mapped.map { seg in
+                let shiftedWords = seg.words?.map { w in
+                    TranscriptWord(
+                        text: w.text,
+                        start: w.start + start,
+                        end: w.end + start,
+                        probability: w.probability
+                    )
+                }
+                return TranscriptSegment(
+                    id: seg.id,
+                    timestamp: seg.timestamp + start,
+                    duration: seg.duration,
+                    text: seg.text,
+                    confidence: seg.confidence,
+                    languageCode: seg.languageCode,
+                    words: shiftedWords,
+                    isGap: seg.isGap
+                )
+            }
+        }
+    }
+
     public func transcribeWithWhisper(
         audioURL: URL,
         model: WhisperModel? = nil,
@@ -123,17 +159,35 @@ public final class SpeechTranscriptionService: @unchecked Sendable {
         let pipe = try await installer.pipeline(for: resolvedModel, folder: folder)
         let decodeOptions = WhisperDecoding.makeOptions(language: targetLanguage)
 
+        async let activityTask: AudioActivity? = try? AudioActivityAnalyzer.analyze(url: audioURL)
         let results = try await pipe.transcribe(audioPath: audioURL.path, decodeOptions: decodeOptions)
+        let activity = await activityTask
+
         let mapped = WhisperDecoding.mapSegments(results.flatMap(\.segments))
         let cleaned = TranscriptPostProcessor.process(mapped)
-        let annotated = LanguageAnalyzer.annotate(cleaned)
+
+        let finalSegments: [TranscriptSegment]
+        let coverage: Double?
+        if let activity {
+            let spanTranscriber = WhisperSpanTranscriber(audioURL: audioURL, pipe: pipe, decodeOptions: decodeOptions)
+            let guarded = await CoverageGuard.fill(segments: cleaned, activity: activity, using: spanTranscriber)
+            finalSegments = guarded.segments
+            coverage = guarded.report.coverage
+        } else {
+            finalSegments = cleaned
+            coverage = nil
+        }
+
+        let annotated = LanguageAnalyzer.annotate(finalSegments)
         let shares = LanguageAnalyzer.shares(annotated)
+        let fullText = annotated.filter { $0.isGap != true }.map(\.text).joined(separator: " ")
 
         return TranscriptionResult(
-            fullText: annotated.map(\.text).joined(separator: " "),
+            fullText: fullText,
             segments: annotated,
             detectedLanguages: shares.map(\.code),
-            engineDescription: resolvedModel.engineName
+            engineDescription: resolvedModel.engineName,
+            coverage: coverage
         )
     }
 

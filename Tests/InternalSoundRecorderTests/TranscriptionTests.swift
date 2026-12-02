@@ -165,4 +165,41 @@ final class TranscriptionTests: XCTestCase {
         try? await Task.sleep(nanoseconds: 20_000_000)
         XCTAssertEqual(manager.state(of: .turbo), .ready)
     }
+
+    func testRecoveredWordTimesAreShiftedAndPlaceholdersSurviveCleanupWithNoLanguage() async throws {
+        struct ShiftedFakeSpans: SpanTranscribing {
+            func transcribe(start: Double, end: Double) async throws -> [TranscriptSegment] {
+                [TranscriptSegment(
+                    timestamp: start + 2.0,
+                    duration: 5.0,
+                    text: "Recovered words.",
+                    words: [
+                        TranscriptWord(text: " Recovered", start: start + 2.0, end: start + 3.5, probability: 1),
+                        TranscriptWord(text: " words.", start: start + 3.5, end: start + 7.0, probability: 1)
+                    ]
+                )]
+            }
+        }
+
+        let levels = (0..<240).map { Double($0) * 0.5 < 100 ? Float(-20) : Float(-50) }
+        let activity = AudioActivityAnalyzer.activity(levels: levels, frameDuration: 0.5)
+        let guarded = await CoverageGuard.fill(
+            segments: [
+                TranscriptSegment(timestamp: 0, duration: 30, text: "First part."),
+                TranscriptSegment(timestamp: 62, duration: 38, text: "Last part.")
+            ],
+            activity: activity,
+            using: ShiftedFakeSpans()
+        )
+        let recovered = try XCTUnwrap(guarded.segments.first { $0.text == "Recovered words." })
+        XCTAssertEqual(try XCTUnwrap(recovered.words?.first?.start), 30.0, accuracy: 0.6)
+
+        let gap = TranscriptSegment(timestamp: 10, duration: 12, text: "", isGap: true)
+        let cleaned = TranscriptPostProcessor.process([gap])
+        XCTAssertEqual(cleaned.count, 1)
+        XCTAssertEqual(cleaned.first?.isGap, true)
+        let annotated = LanguageAnalyzer.annotate(cleaned)
+        XCTAssertNil(annotated.first?.languageCode)
+        XCTAssertTrue(LanguageAnalyzer.shares(annotated).isEmpty)
+    }
 }

@@ -63,8 +63,10 @@ for path in files {
         targetLanguage: language
     )
     let elapsed = Date().timeIntervalSince(start)
-    let payload = result.segments.map { EvalSegment(start: $0.timestamp, end: $0.endTimestamp, text: $0.text) }
+    let payload = result.segments.filter { $0.isGap != true }.map { EvalSegment(start: $0.timestamp, end: $0.endTimestamp, text: $0.text) }
     try encoder.encode(payload).write(to: outURL.appendingPathComponent("\(name).json"))
     try result.srtFormat.write(to: outURL.appendingPathComponent("\(name).srt"), atomically: true, encoding: .utf8)
-    print(String(format: "%@  segments=%d  elapsed=%.2fs", name, result.segments.count, elapsed))
+    let covPct = result.coverage.map { Int(($0 * 100.0).rounded()) } ?? 0
+    let gapsLeft = result.segments.filter { $0.isGap == true }.count
+    print(String(format: "%@  segments=%d  coverage=%d%%  gaps=%d  elapsed=%.2fs", name, result.segments.count, covPct, gapsLeft, elapsed))
 }

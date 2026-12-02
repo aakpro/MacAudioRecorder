@@ -65,6 +65,10 @@ public enum TranscriptPostProcessor {
         var consecutiveCount = 0
 
         for seg in segments {
+            if seg.isGap == true {
+                kept.append(seg)
+                continue
+            }
             let cleaned = cleanText(seg.text)
             guard !cleaned.isEmpty else { continue }
 
@@ -90,7 +94,8 @@ public enum TranscriptPostProcessor {
                 text: cleaned,
                 confidence: seg.confidence,
                 languageCode: seg.languageCode,
-                words: changed ? nil : seg.words
+                words: changed ? nil : seg.words,
+                isGap: seg.isGap
             ))
         }
 
