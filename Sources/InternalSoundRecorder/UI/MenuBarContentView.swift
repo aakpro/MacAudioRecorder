@@ -33,7 +33,7 @@ public struct MenuBarContentView: View {
             }
 
             // Permission Warning if missing
-            if !manager.permissionManager.hasScreenCapturePermission || (!manager.permissionManager.hasSpeechRecognitionPermission && manager.settings.autoTranscribe && manager.settings.transcriptionEngine == .apple) {
+            if !manager.permissionManager.hasScreenCapturePermission {
                 PermissionBannerView(permissionManager: manager.permissionManager)
             }
 

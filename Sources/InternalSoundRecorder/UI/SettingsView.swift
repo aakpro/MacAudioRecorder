@@ -110,15 +110,21 @@ public struct SettingsView: View {
                             .font(.caption.bold())
                             .frame(width: 140, alignment: .leading)
 
-                        Picker("", selection: $manager.settings.transcriptionEngine) {
-                            ForEach(TranscriptionEngine.allCases, id: \.self) { engine in
-                                Text(engine.displayName).tag(engine)
+                        if AppleSpeechEngine.isAvailable {
+                            Picker("", selection: $manager.settings.transcriptionEngine) {
+                                ForEach(TranscriptionEngine.allCases, id: \.self) { engine in
+                                    Text(engine.displayName).tag(engine)
+                                }
                             }
+                            .pickerStyle(.menu)
+                        } else {
+                            Text(TranscriptionEngine.whisper.displayName)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
                         }
-                        .pickerStyle(.menu)
                     }
 
-                    if manager.settings.transcriptionEngine == .whisper {
+                    if manager.settings.transcriptionEngine == .whisper || !AppleSpeechEngine.isAvailable {
                         HStack(alignment: .top, spacing: 6) {
                             Image(systemName: "sparkles")
                                 .foregroundColor(.purple)
@@ -148,25 +154,15 @@ public struct SettingsView: View {
                         }
 
                         modelStateControls
-                    } else {
-                        // Speech Recognition Permission Check (Apple Engine only)
-                        if !manager.permissionManager.hasSpeechRecognitionPermission {
-                            HStack(spacing: 6) {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .foregroundColor(.yellow)
-                                    .font(.caption)
-                                Text("Speech Recognition permission required.")
-                                    .font(.caption2.bold())
-                                Spacer()
-                                Button("Authorize") {
-                                    manager.permissionManager.requestSpeechRecognitionPermission()
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.mini)
-                            }
-                            .padding(6)
-                            .background(Color.yellow.opacity(0.12))
-                            .cornerRadius(6)
+                    } else if manager.settings.language == .auto {
+                        if let resolved = EngineSelector.appleLocaleIdentifier(language: .auto, userLocale: .current) {
+                            Text("Auto will use Apple Speech (\(resolved)) for this system language.")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        } else {
+                            Text("System language is not supported by Apple Speech; Whisper will be used.")
+                                .font(.caption2)
+                                .foregroundColor(.orange)
                         }
                     }
 

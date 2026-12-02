@@ -43,12 +43,15 @@ let outURL = URL(fileURLWithPath: outDir, isDirectory: true)
 try FileManager.default.createDirectory(at: outURL, withIntermediateDirectories: true)
 
 let service = SpeechTranscriptionService()
+let useApple = (model == "apple")
 let selectedModel = WhisperModel(setting: model)
-let installer = WhisperKitModelInstaller.shared
-if installer.installedFolder(for: selectedModel) == nil {
-    print("Downloading \(selectedModel.engineName)...")
-    _ = try await installer.download(selectedModel) { _ in }
-    print("Downloaded \(selectedModel.engineName).")
+if !useApple {
+    let installer = WhisperKitModelInstaller.shared
+    if installer.installedFolder(for: selectedModel) == nil {
+        print("Downloading \(selectedModel.engineName)...")
+        _ = try await installer.download(selectedModel) { _ in }
+        print("Downloaded \(selectedModel.engineName).")
+    }
 }
 let encoder = JSONEncoder()
 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -57,11 +60,26 @@ for path in files {
     let fileURL = URL(fileURLWithPath: path)
     let name = fileURL.deletingPathExtension().lastPathComponent
     let start = Date()
-    let result = try await service.transcribeWithWhisper(
-        audioURL: fileURL,
-        model: selectedModel,
-        targetLanguage: language
-    )
+    let result: TranscriptionResult
+    if useApple {
+        guard #available(macOS 26.0, *) else {
+            fputs("Apple Speech engine requires macOS 26+\n", stderr)
+            exit(1)
+        }
+        let locale = name.hasPrefix("de") ? "de-DE" : "en-US"
+        let (segments, coverage) = try await AppleSpeechEngine.transcribe(audioURL: fileURL, localeIdentifier: locale)
+        result = TranscriptionResult(
+            fullText: segments.map(\.text).joined(separator: " "),
+            segments: segments,
+            coverage: coverage
+        )
+    } else {
+        result = try await service.transcribeWithWhisper(
+            audioURL: fileURL,
+            model: selectedModel,
+            targetLanguage: language
+        )
+    }
     let elapsed = Date().timeIntervalSince(start)
     let payload = result.segments.filter { $0.isGap != true }.map { EvalSegment(start: $0.timestamp, end: $0.endTimestamp, text: $0.text) }
     try encoder.encode(payload).write(to: outURL.appendingPathComponent("\(name).json"))

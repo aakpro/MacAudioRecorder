@@ -74,8 +74,8 @@ public enum TranscriptionEngine: String, CaseIterable, Codable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .whisper: return "Whisper AI (Neural Engine / Multilingual & Persian)"
-        case .apple: return "Apple Speech (System)"
+        case .whisper: return "Whisper (recommended)"
+        case .apple: return "Apple Speech (fast, one language per recording)"
         }
     }
 }

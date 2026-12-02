@@ -1,34 +1,6 @@
 import Foundation
-@preconcurrency import Speech
 import AVFoundation
 @preconcurrency import WhisperKit
-
-private final class RecognitionContext: @unchecked Sendable {
-    private let lock = NSLock()
-    private var hasResumed = false
-    private var task: SFSpeechRecognitionTask?
-    private var latestResult: SFSpeechRecognitionResult?
-
-    func setTask(_ t: SFSpeechRecognitionTask) {
-        lock.lock()
-        defer { lock.unlock() }
-        self.task = t
-    }
-
-    func setLatestResult(_ r: SFSpeechRecognitionResult) {
-        lock.lock()
-        defer { lock.unlock() }
-        self.latestResult = r
-    }
-
-    func resumeOnce(action: (SFSpeechRecognitionTask?, SFSpeechRecognitionResult?) -> Void) {
-        lock.lock()
-        defer { lock.unlock() }
-        guard !hasResumed else { return }
-        hasResumed = true
-        action(task, latestResult)
-    }
-}
 
 public enum TranscriptionError: LocalizedError {
     case recognizerUnavailable(String)
@@ -37,6 +9,7 @@ public enum TranscriptionError: LocalizedError {
     case noTranscriptionResult
     case fileNotFound(URL)
     case unsupportedLanguage(String)
+    case allEnginesFailed([String])
 
     public var errorDescription: String? {
         switch self {
@@ -52,6 +25,8 @@ public enum TranscriptionError: LocalizedError {
             return "Audio file not found at: \(url.path)"
         case .unsupportedLanguage(let lang):
             return "Language '\(lang)' is not natively supported by Apple Speech Engine."
+        case .allEnginesFailed(let reasons):
+            return "All transcription engines failed: \(reasons.joined(separator: "; "))"
         }
     }
 }
@@ -59,46 +34,6 @@ public enum TranscriptionError: LocalizedError {
 public final class SpeechTranscriptionService: @unchecked Sendable {
 
     public init() {}
-
-    // MARK: - Supported Locales Discovery
-
-    /// Resolves the best available locale identifier given a preferred ID or "auto"
-    public static func resolveLocaleIdentifier(_ preferred: String) -> String {
-        let supported = SFSpeechRecognizer.supportedLocales().map { $0.identifier }
-
-        if preferred != "auto" && supported.contains(preferred) {
-            return preferred
-        }
-
-        // Try exact match with current system locale
-        let sysLocaleID = Locale.current.identifier.replacingOccurrences(of: "_", with: "-")
-        if supported.contains(sysLocaleID) {
-            return sysLocaleID
-        }
-
-        // Try matching language prefix (e.g. "en" -> "en-US", "de" -> "de-DE")
-        let langPrefix = Locale.current.language.languageCode?.identifier ?? "en"
-        if let match = supported.first(where: { $0.hasPrefix("\(langPrefix)-") }) {
-            return match
-        }
-
-        // Default fallback
-        return "en-US"
-    }
-
-    // MARK: - Permissions
-
-    public static func requestAuthorization() async -> Bool {
-        await withCheckedContinuation { continuation in
-            SFSpeechRecognizer.requestAuthorization { status in
-                continuation.resume(returning: status == .authorized)
-            }
-        }
-    }
-
-    public static var isAuthorized: Bool {
-        SFSpeechRecognizer.authorizationStatus() == .authorized
-    }
 
     // MARK: - WhisperKit Engine
 
@@ -197,198 +132,56 @@ public final class SpeechTranscriptionService: @unchecked Sendable {
         audioURL: URL,
         engine: TranscriptionEngine = .whisper,
         language: TranscriptionLanguage = .auto,
-        whisperModel: WhisperModel? = nil
+        whisperModel: WhisperModel? = nil,
+        installer: WhisperKitModelInstaller = .shared
     ) async throws -> TranscriptionResult {
         guard FileManager.default.fileExists(atPath: audioURL.path) else {
             throw TranscriptionError.fileNotFound(audioURL)
         }
 
-        if engine == .whisper {
-            do {
-                return try await transcribeWithWhisper(
-                    audioURL: audioURL,
-                    model: whisperModel,
-                    targetLanguage: language.whisperCode
-                )
-            } catch {
-                // If WhisperKit encounters an issue, fallback to Apple Speech
-                return try await transcribeWithAppleSpeech(
-                    audioURL: audioURL,
-                    language: language
-                )
-            }
-        } else {
-            return try await transcribeWithAppleSpeech(
-                audioURL: audioURL,
-                language: language
-            )
-        }
-    }
-
-    public func transcribeWithAppleSpeech(
-        audioURL: URL,
-        language: TranscriptionLanguage = .auto
-    ) async throws -> TranscriptionResult {
-        guard FileManager.default.fileExists(atPath: audioURL.path) else {
-            throw TranscriptionError.fileNotFound(audioURL)
-        }
-
-        let resolvedPrimary: String
-        switch language {
-        case .english:
-            resolvedPrimary = "en-US"
-        case .german:
-            resolvedPrimary = "de-DE"
-        case .auto:
-            resolvedPrimary = Self.resolveLocaleIdentifier("auto")
-        case .farsi:
-            throw TranscriptionError.unsupportedLanguage("Farsi")
-        }
-
-        // Check or request speech recognition permission
-        let authStatus = SFSpeechRecognizer.authorizationStatus()
-        if authStatus != .authorized {
-            let granted = await Self.requestAuthorization()
-            guard granted else { throw TranscriptionError.notAuthorized }
-        }
-
-        guard let primaryRecognizer = SFSpeechRecognizer(locale: Locale(identifier: resolvedPrimary)),
-              primaryRecognizer.isAvailable else {
-            throw TranscriptionError.recognizerUnavailable(resolvedPrimary)
-        }
-
-        // Execute primary recognition pass
-        do {
-            return try await executeRecognitionTask(
-                audioURL: audioURL,
-                recognizer: primaryRecognizer
-            )
-        } catch {
-            // Handle silence or no speech detected (kAFAssistantErrorDomain Code=1110)
-            let nsError = error as NSError
-            if nsError.domain == "kAFAssistantErrorDomain" && nsError.code == 1110 {
-                return TranscriptionResult(fullText: "", segments: [], detectedLanguages: [resolvedPrimary])
-            }
-            throw error
-        }
-    }
-
-    private func executeRecognitionTask(
-        audioURL: URL,
-        recognizer: SFSpeechRecognizer
-    ) async throws -> TranscriptionResult {
-        guard recognizer.supportsOnDeviceRecognition else {
-            throw TranscriptionError.onDeviceRecognitionUnavailable(recognizer.locale.identifier)
-        }
-        return try await performSingleRecognition(
-            audioURL: audioURL,
-            recognizer: recognizer
+        let installed = WhisperModel.allCases.filter { installer.installedFolder(for: $0) != nil }
+        let steps = EngineSelector.steps(
+            preferred: engine,
+            language: language,
+            installedModels: installed,
+            preferredModel: whisperModel ?? .base,
+            appleSpeechAvailable: AppleSpeechEngine.isAvailable,
+            userLocale: .current
         )
-    }
 
-    private func performSingleRecognition(
-        audioURL: URL,
-        recognizer: SFSpeechRecognizer
-    ) async throws -> TranscriptionResult {
-        let request = SFSpeechURLRecognitionRequest(url: audioURL)
-        request.shouldReportPartialResults = true
-        request.addsPunctuation = true
-        request.taskHint = .dictation
-        request.requiresOnDeviceRecognition = true
-
-        return try await withCheckedThrowingContinuation { continuation in
-            let context = RecognitionContext()
-            let localeID = recognizer.locale.identifier
-
-            let task = recognizer.recognitionTask(with: request) { result, error in
-                if let r = result {
-                    context.setLatestResult(r)
-                }
-
-                if let error = error {
-                    context.resumeOnce { _, savedResult in
-                        // If we already captured valid speech transcription segments before the error/EOF,
-                        // return what was captured rather than discarding the transcript!
-                        if let best = savedResult?.bestTranscription, !best.segments.isEmpty {
-                            let segments = best.segments.map { s in
-                                TranscriptSegment(
-                                    timestamp: s.timestamp,
-                                    duration: s.duration,
-                                    text: s.substring,
-                                    confidence: s.confidence,
-                                    languageCode: localeID
-                                )
-                            }
-                            let res = TranscriptionResult(
-                                fullText: best.formattedString,
-                                segments: segments,
-                                detectedLanguages: [localeID]
-                            )
-                            continuation.resume(returning: res)
-                            return
-                        }
-
-                        let nsErr = error as NSError
-                        // Silence or no speech detected (kAFAssistantErrorDomain Code=1110)
-                        if nsErr.domain == "kAFAssistantErrorDomain" && nsErr.code == 1110 {
-                            continuation.resume(returning: TranscriptionResult(fullText: "", segments: [], detectedLanguages: [localeID]))
-                        } else {
-                            continuation.resume(throwing: error)
-                        }
-                    }
-                    return
-                }
-
-                guard let finalResult = result, finalResult.isFinal else { return }
-
-                context.resumeOnce { _, _ in
-                    let best = finalResult.bestTranscription
-                    let segments = best.segments.map { s in
-                        TranscriptSegment(
-                            timestamp: s.timestamp,
-                            duration: s.duration,
-                            text: s.substring,
-                            confidence: s.confidence,
-                            languageCode: localeID
-                        )
-                    }
-                    let res = TranscriptionResult(
-                        fullText: best.formattedString,
-                        segments: segments,
-                        detectedLanguages: [localeID]
-                    )
-                    continuation.resume(returning: res)
-                }
-            }
-
-            context.setTask(task)
-
-            // Safety timeout: If recognition takes longer than 90 seconds without callback, cancel safely
-            DispatchQueue.global().asyncAfter(deadline: .now() + 90.0) {
-                context.resumeOnce { currentTask, savedResult in
-                    currentTask?.cancel()
-
-                    if let best = savedResult?.bestTranscription, !best.segments.isEmpty {
-                        let segments = best.segments.map { s in
-                            TranscriptSegment(
-                                timestamp: s.timestamp,
-                                duration: s.duration,
-                                text: s.substring,
-                                confidence: s.confidence,
-                                languageCode: localeID
-                            )
-                        }
-                        continuation.resume(returning: TranscriptionResult(
-                            fullText: best.formattedString,
-                            segments: segments,
-                            detectedLanguages: [localeID]
-                        ))
-                    } else {
-                        continuation.resume(returning: TranscriptionResult(fullText: "", segments: [], detectedLanguages: [localeID]))
-                    }
+        var stepCoverage: Double?
+        let runResult = try await EngineRunner.run(steps: steps) { step in
+            switch step {
+            case .whisper(let model):
+                let res = try await transcribeWithWhisper(
+                    audioURL: audioURL,
+                    model: model,
+                    targetLanguage: language.whisperCode,
+                    installer: installer
+                )
+                stepCoverage = res.coverage
+                return res.segments
+            case .apple(let locale):
+                if #available(macOS 26.0, *) {
+                    let res = try await AppleSpeechEngine.transcribe(audioURL: audioURL, localeIdentifier: locale)
+                    stepCoverage = res.coverage
+                    return res.segments
+                } else {
+                    throw TranscriptionError.recognizerUnavailable(locale)
                 }
             }
         }
+
+        let shares = LanguageAnalyzer.shares(runResult.segments)
+        let fullText = runResult.segments.filter { $0.isGap != true }.map(\.text).joined(separator: " ")
+
+        return TranscriptionResult(
+            fullText: fullText,
+            segments: runResult.segments,
+            detectedLanguages: shares.map(\.code),
+            engineDescription: runResult.engineDescription,
+            coverage: stepCoverage
+        )
     }
 
     // MARK: - Companion Artifact Export

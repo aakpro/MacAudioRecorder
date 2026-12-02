@@ -110,11 +110,6 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
             return
         }
 
-        // Proactively request speech recognition permission if auto-transcribe is enabled with Apple Speech engine
-        if settings.autoTranscribe && settings.transcriptionEngine == .apple && !permissionManager.hasSpeechRecognitionPermission {
-            _ = await permissionManager.requestSpeechRecognitionPermission()
-        }
-
         let start = Date()
         let baseFilename = RecordingNaming.baseName(start: start)
         let outputURL = settings.saveDirectory.appendingPathComponent("\(baseFilename).\(settings.audioFormat.fileExtension)")
@@ -275,7 +270,11 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
                     await MainActor.run { [weak self] in
                         guard let self = self else { return }
                         self.isTranscribing = false
-                        self.lastTranscriptionError = nil
+                        if let desc = result.engineDescription, desc.contains("because:") {
+                            self.lastTranscriptionError = desc
+                        } else {
+                            self.lastTranscriptionError = nil
+                        }
                         self.loadRecentRecordings()
                         self.objectWillChange.send()
                     }
