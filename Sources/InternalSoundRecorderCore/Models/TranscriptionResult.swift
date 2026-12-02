@@ -72,15 +72,18 @@ public struct TranscriptionResult: Sendable {
     public let fullText: String
     public let segments: [TranscriptSegment]
     public let detectedLanguages: [String]
+    public let engineDescription: String?
 
     public init(
         fullText: String,
         segments: [TranscriptSegment],
-        detectedLanguages: [String] = []
+        detectedLanguages: [String] = [],
+        engineDescription: String? = nil
     ) {
         self.fullText = fullText
         self.segments = segments
         self.detectedLanguages = detectedLanguages
+        self.engineDescription = engineDescription
     }
 
     // MARK: - SubRip (.srt) Output
@@ -117,6 +120,9 @@ public struct TranscriptionResult: Sendable {
             md += "**Language**: \(lang)\n"
         } else if !detectedLanguages.isEmpty {
             md += "**Languages Detected**: \(detectedLanguages.joined(separator: ", "))\n"
+        }
+        if let engineDescription, !engineDescription.isEmpty {
+            md += "**Engine**: \(engineDescription)\n"
         }
         md += "\n---\n\n"
 

@@ -126,6 +126,7 @@ public struct RecordingSettings: Codable, Equatable, Sendable {
     public var whisperModel: String
     public var language: TranscriptionLanguage
     public var modelChosenByUser: Bool
+    public var turboPromptDismissed: Bool
 
     public init(
         saveDirectory: URL? = nil,
@@ -142,9 +143,10 @@ public struct RecordingSettings: Codable, Equatable, Sendable {
         targetAppBundleIDs: [String] = [],
         autoTranscribe: Bool = true,
         transcriptionEngine: TranscriptionEngine = .whisper,
-        whisperModel: String = "openai_whisper-base",
+        whisperModel: String = WhisperModel.turbo.rawValue,
         language: TranscriptionLanguage = .auto,
-        modelChosenByUser: Bool = false
+        modelChosenByUser: Bool = false,
+        turboPromptDismissed: Bool = false
     ) {
         if let saveDirectory = saveDirectory {
             self.saveDirectory = saveDirectory
@@ -169,6 +171,7 @@ public struct RecordingSettings: Codable, Equatable, Sendable {
         self.whisperModel = whisperModel
         self.language = language
         self.modelChosenByUser = modelChosenByUser
+        self.turboPromptDismissed = turboPromptDismissed
     }
 
     public init(from decoder: Decoder) throws {
@@ -191,6 +194,16 @@ public struct RecordingSettings: Codable, Equatable, Sendable {
         self.whisperModel = (try? c.decodeIfPresent(String.self, forKey: .whisperModel)) ?? d.whisperModel
         self.language = (try? c.decodeIfPresent(TranscriptionLanguage.self, forKey: .language)) ?? d.language
         self.modelChosenByUser = (try? c.decodeIfPresent(Bool.self, forKey: .modelChosenByUser)) ?? d.modelChosenByUser
+        self.turboPromptDismissed = (try? c.decodeIfPresent(Bool.self, forKey: .turboPromptDismissed)) ?? d.turboPromptDismissed
+    }
+
+    public func movedToTurboIfUntouched() -> RecordingSettings {
+        guard whisperModel == WhisperModel.base.rawValue && !modelChosenByUser else {
+            return self
+        }
+        var copy = self
+        copy.whisperModel = WhisperModel.turbo.rawValue
+        return copy
     }
 
     public var quality: RecordingQuality {

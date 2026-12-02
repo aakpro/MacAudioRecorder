@@ -137,15 +137,17 @@ public struct SettingsView: View {
                                 .frame(width: 140, alignment: .leading)
 
                             Picker("", selection: $manager.settings.whisperModel) {
-                                Text("Base (~140MB - Balanced & Accurate)").tag("openai_whisper-base")
-                                Text("Tiny (~75MB - Fastest)").tag("openai_whisper-tiny")
-                                Text("Small (~400MB - High Precision)").tag("openai_whisper-small")
+                                ForEach(WhisperModel.allCases) { model in
+                                    Text(model.pickerTitle).tag(model.rawValue)
+                                }
                             }
                             .pickerStyle(.menu)
                             .onChange(of: manager.settings.whisperModel) { _, _ in
                                 manager.settings.modelChosenByUser = true
                             }
                         }
+
+                        modelStateControls
                     } else {
                         // Speech Recognition Permission Check (Apple Engine only)
                         if !manager.permissionManager.hasSpeechRecognitionPermission {
@@ -343,6 +345,67 @@ public struct SettingsView: View {
                 Button("Choose...") {
                     selectSaveDirectory()
                 }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var modelStateControls: some View {
+        let selected = WhisperModel(setting: manager.settings.whisperModel)
+        switch manager.modelManager.state(of: selected) {
+        case .notInstalled:
+            HStack {
+                Text("Not downloaded")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                Spacer()
+                Button("Download") {
+                    Task { await manager.modelManager.install(selected) }
+                }
+                .controlSize(.small)
+            }
+        case .downloading(let progress):
+            HStack(spacing: 8) {
+                ProgressView(value: progress)
+                    .frame(maxWidth: .infinity)
+                Text("\(Int((progress * 100).rounded()))%")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundColor(.secondary)
+                Button("Cancel") {
+                    manager.modelManager.cancel(selected)
+                }
+                .controlSize(.small)
+            }
+        case .preparing:
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Preparing…")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
+        case .ready:
+            HStack {
+                Text("Ready")
+                    .font(.caption2)
+                    .foregroundColor(.green)
+                Spacer()
+                Button("Delete") {
+                    manager.modelManager.delete(selected)
+                }
+                .controlSize(.small)
+            }
+        case .failed(let message):
+            HStack(spacing: 8) {
+                Text(message)
+                    .font(.caption2)
+                    .foregroundColor(.red)
+                    .lineLimit(2)
+                Spacer()
+                Button("Retry") {
+                    Task { await manager.modelManager.install(selected) }
+                }
+                .controlSize(.small)
             }
         }
     }
