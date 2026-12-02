@@ -293,6 +293,16 @@ public struct SettingsView: View {
                 .font(.caption)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+
+            if manager.settings.audioFormat == .m4aAAC {
+                Picker("Quality", selection: $manager.settings.quality) {
+                    ForEach(RecordingQuality.allCases) { q in
+                        Text(q.displayName).tag(q)
+                    }
+                }
+                .pickerStyle(.radioGroup)
+                .disabled(manager.status.isRecordingOrPaused)
+            }
         }
     }
 

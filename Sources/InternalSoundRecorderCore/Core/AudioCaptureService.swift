@@ -94,7 +94,7 @@ public final class AudioCaptureService: NSObject, SCStreamOutput, SCStreamDelega
         guard !alreadyCapturing else { return }
 
         do {
-            audioMixer.reset()
+            audioMixer.reset(targetSampleRate: sampleRate)
             audioMixer.setVolumes(system: systemVolume, mic: microphoneVolume)
 
             // 1. Fetch available displays and running applications via SCShareableContent
@@ -203,8 +203,10 @@ public final class AudioCaptureService: NSObject, SCStreamOutput, SCStreamDelega
         }
         guard let outputHandler = handler else { return }
 
-        // If isolated system stem is needed, forward clean buffer
-        sysHandler?(sampleBuffer)
+        // If isolated system stem is needed, forward a deep copy before mixing
+        if let sysHandler {
+            sysHandler(sampleBuffer.deepCopyPCM() ?? sampleBuffer)
+        }
 
         if micEnabled {
             let mixed = audioMixer.mixSystemAudioBuffer(sampleBuffer)

@@ -160,12 +160,8 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
                         self.audioLevels = levels
                     }
                 },
-                onSystemSample: { [sysWriter] buffer in
-                    sysWriter?.append(buffer)
-                },
-                onMicSample: { [micWriter] buffer in
-                    micWriter?.append(buffer)
-                }
+                onSystemSample: sysWriter.map { w in { @Sendable buffer in w.append(buffer) } },
+                onMicSample: micWriter.map { w in { @Sendable buffer in w.append(buffer) } }
             )
 
             self.status = .recording
@@ -379,12 +375,8 @@ public final class RecordingManager: ObservableObject, AudioCaptureServiceDelega
                                 self.audioLevels = levels
                             }
                         },
-                        onSystemSample: { [sysWriter] buffer in
-                            sysWriter?.append(buffer)
-                        },
-                        onMicSample: { [micWriter] buffer in
-                            micWriter?.append(buffer)
-                        }
+                        onSystemSample: sysWriter.map { w in { @Sendable buffer in w.append(buffer) } },
+                        onMicSample: micWriter.map { w in { @Sendable buffer in w.append(buffer) } }
                     )
                     self.status = self.pause.statusAfterRecovery()
                 } catch {
