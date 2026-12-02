@@ -80,6 +80,34 @@ public enum TranscriptionEngine: String, CaseIterable, Codable, Sendable {
     }
 }
 
+public enum RecordingQuality: String, Codable, CaseIterable, Identifiable, Sendable {
+    case music
+    case meeting
+
+    public var id: String { rawValue }
+
+    public var channelCount: Int {
+        switch self {
+        case .music: return 2
+        case .meeting: return 1
+        }
+    }
+
+    public var aacBitRate: Int {
+        switch self {
+        case .music: return 256_000
+        case .meeting: return 96_000
+        }
+    }
+
+    public var displayName: String {
+        switch self {
+        case .music: return "Music and system audio (stereo, 256 kbps)"
+        case .meeting: return "Meetings (mono, 96 kbps, about 3× smaller)"
+        }
+    }
+}
+
 public struct RecordingSettings: Codable, Sendable {
     public var saveDirectory: URL
     public var audioFormat: AudioFormat
@@ -141,6 +169,16 @@ public struct RecordingSettings: Codable, Sendable {
         self.whisperModel = whisperModel
         self.transcriptionPrimaryLocale = transcriptionPrimaryLocale
         self.transcriptionSecondaryLocale = transcriptionSecondaryLocale
+    }
+
+    public var quality: RecordingQuality {
+        get {
+            (channelCount == 1 && aacBitRate <= 96_000) ? .meeting : .music
+        }
+        set {
+            channelCount = newValue.channelCount
+            aacBitRate = newValue.aacBitRate
+        }
     }
 
     public static let `default` = RecordingSettings()

@@ -61,4 +61,19 @@ final class RecordingSessionTests: XCTestCase {
         XCTAssertEqual(decoded.targetMode, .specificApps)
         XCTAssertEqual(decoded.targetAppBundleIDs, ["com.microsoft.teams2"])
     }
+
+    func testRecordingQualityRoundTrip() throws {
+        var settings = RecordingSettings.default
+        XCTAssertEqual(settings.quality, .music)
+
+        settings.quality = .meeting
+        XCTAssertEqual(settings.channelCount, 1)
+        XCTAssertEqual(settings.aacBitRate, 96_000)
+
+        let data = try JSONEncoder().encode(settings)
+        let decoded = try JSONDecoder().decode(RecordingSettings.self, from: data)
+        XCTAssertEqual(decoded.quality, .meeting)
+        XCTAssertEqual(decoded.channelCount, 1)
+        XCTAssertEqual(decoded.aacBitRate, 96_000)
+    }
 }

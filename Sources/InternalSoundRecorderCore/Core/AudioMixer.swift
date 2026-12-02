@@ -11,17 +11,22 @@ public final class AudioMixer: @unchecked Sendable {
         var lastMicPTS: CMTime = .invalid
         var systemVolume: Float = 1.0
         var micVolume: Float = 1.0
+        var targetSampleRate: Double = 48_000.0
+        var maxBufferSize: Int = 48_000 * 4
+        var resampler: MicrophoneResampler
     }
 
-    private let state = OSAllocatedUnfairLock(initialState: MixerState())
-    // 4 seconds of audio frames at 48kHz
-    private let maxBufferSize = 48000 * 4
+    private let state: OSAllocatedUnfairLock<MixerState>
 
-    public init(systemVolume: Float = 1.0, micVolume: Float = 1.0) {
-        state.withLock {
-            $0.systemVolume = systemVolume
-            $0.micVolume = micVolume
-        }
+    public init(systemVolume: Float = 1.0, micVolume: Float = 1.0, targetSampleRate: Double = 48_000.0) {
+        let initial = MixerState(
+            systemVolume: systemVolume,
+            micVolume: micVolume,
+            targetSampleRate: targetSampleRate,
+            maxBufferSize: Int(targetSampleRate * 4),
+            resampler: MicrophoneResampler(targetSampleRate: targetSampleRate)
+        )
+        self.state = OSAllocatedUnfairLock(initialState: initial)
     }
 
     public func setVolumes(system: Float, mic: Float) {
@@ -31,137 +36,37 @@ public final class AudioMixer: @unchecked Sendable {
         }
     }
 
-    public func reset() {
+    public func reset(targetSampleRate: Double? = nil) {
         state.withLock {
             $0.micLeftRingBuffer.removeAll(keepingCapacity: true)
             $0.micRightRingBuffer.removeAll(keepingCapacity: true)
             $0.lastSystemPTS = .invalid
             $0.lastMicPTS = .invalid
+            if let rate = targetSampleRate {
+                $0.targetSampleRate = rate
+                $0.maxBufferSize = Int(rate * 4)
+                $0.resampler = MicrophoneResampler(targetSampleRate: rate)
+            } else {
+                $0.resampler.reset()
+            }
         }
     }
 
-    /// Ingests a microphone buffer, extracting and normalizing Float32 stereo samples into the ring buffer
+    /// Ingests a microphone buffer, extracting, resampling, and storing Float32 stereo samples into the ring buffer
     public func ingestMicrophoneBuffer(_ sampleBuffer: CMSampleBuffer) {
-        guard let formatDesc = CMSampleBufferGetFormatDescription(sampleBuffer),
-              let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(formatDesc)?.pointee else {
-            return
-        }
-
-        var blockBuffer: CMBlockBuffer?
-        var bufferListSizeNeeded = 0
-
-        let status = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
-            sampleBuffer,
-            bufferListSizeNeededOut: &bufferListSizeNeeded,
-            bufferListOut: nil,
-            bufferListSize: 0,
-            blockBufferAllocator: nil,
-            blockBufferMemoryAllocator: nil,
-            flags: 0,
-            blockBufferOut: nil
-        )
-        guard status == noErr, bufferListSizeNeeded > 0 else { return }
-
-        let bufferListPointer = AudioBufferList.allocate(maximumBuffers: bufferListSizeNeeded)
-        defer { free(bufferListPointer.unsafeMutablePointer) }
-
-        let extractStatus = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
-            sampleBuffer,
-            bufferListSizeNeededOut: nil,
-            bufferListOut: bufferListPointer.unsafeMutablePointer,
-            bufferListSize: bufferListSizeNeeded,
-            blockBufferAllocator: nil,
-            blockBufferMemoryAllocator: nil,
-            flags: 0,
-            blockBufferOut: &blockBuffer
-        )
-        guard extractStatus == noErr else { return }
-
-        var leftSamples: [Float] = []
-        var rightSamples: [Float] = []
-
-        let isFloat = (asbd.mFormatFlags & kAudioFormatFlagIsFloat) != 0
-        let isInt16 = (asbd.mFormatFlags & kAudioFormatFlagIsSignedInteger) != 0 && asbd.mBitsPerChannel == 16
-        let channelsPerFrame = Int(asbd.mChannelsPerFrame)
-
-        if bufferListPointer.count >= 2 {
-            // Non-interleaved stereo (or multi-channel): buffer 0 is Left, buffer 1 is Right
-            let leftBuffer = bufferListPointer[0]
-            let rightBuffer = bufferListPointer[1]
-            guard let leftData = leftBuffer.mData, let rightData = rightBuffer.mData else { return }
-
-            if isFloat {
-                let frameCount = Int(leftBuffer.mDataByteSize) / MemoryLayout<Float>.size
-                let leftPtr = leftData.assumingMemoryBound(to: Float.self)
-                let rightPtr = rightData.assumingMemoryBound(to: Float.self)
-                leftSamples = Array(UnsafeBufferPointer(start: leftPtr, count: frameCount))
-                rightSamples = Array(UnsafeBufferPointer(start: rightPtr, count: frameCount))
-            } else if isInt16 {
-                let frameCount = Int(leftBuffer.mDataByteSize) / MemoryLayout<Int16>.size
-                let leftPtr = leftData.assumingMemoryBound(to: Int16.self)
-                let rightPtr = rightData.assumingMemoryBound(to: Int16.self)
-                leftSamples.reserveCapacity(frameCount)
-                rightSamples.reserveCapacity(frameCount)
-                for i in 0..<frameCount {
-                    leftSamples.append(Float(leftPtr[i]) / 32768.0)
-                    rightSamples.append(Float(rightPtr[i]) / 32768.0)
-                }
-            }
-        } else if let firstBuffer = bufferListPointer.first, let data = firstBuffer.mData {
-            let byteCount = Int(firstBuffer.mDataByteSize)
-
-            if isFloat {
-                let floatCount = byteCount / MemoryLayout<Float>.size
-                let ptr = data.assumingMemoryBound(to: Float.self)
-                if channelsPerFrame <= 1 {
-                    // Mono mic: duplicate mono frame to both Left and Right channels
-                    leftSamples = Array(UnsafeBufferPointer(start: ptr, count: floatCount))
-                    rightSamples = leftSamples
-                } else {
-                    // Interleaved stereo mic: ptr[2*i] = L, ptr[2*i+1] = R
-                    let frameCount = floatCount / channelsPerFrame
-                    leftSamples.reserveCapacity(frameCount)
-                    rightSamples.reserveCapacity(frameCount)
-                    for i in 0..<frameCount {
-                        leftSamples.append(ptr[i * channelsPerFrame])
-                        rightSamples.append(ptr[i * channelsPerFrame + 1])
-                    }
-                }
-            } else if isInt16 {
-                let int16Count = byteCount / MemoryLayout<Int16>.size
-                let ptr = data.assumingMemoryBound(to: Int16.self)
-                if channelsPerFrame <= 1 {
-                    // Mono Int16
-                    leftSamples.reserveCapacity(int16Count)
-                    for i in 0..<int16Count {
-                        leftSamples.append(Float(ptr[i]) / 32768.0)
-                    }
-                    rightSamples = leftSamples
-                } else {
-                    // Interleaved stereo Int16
-                    let frameCount = int16Count / channelsPerFrame
-                    leftSamples.reserveCapacity(frameCount)
-                    rightSamples.reserveCapacity(frameCount)
-                    for i in 0..<frameCount {
-                        leftSamples.append(Float(ptr[i * channelsPerFrame]) / 32768.0)
-                        rightSamples.append(Float(ptr[i * channelsPerFrame + 1]) / 32768.0)
-                    }
-                }
-            }
-        }
-
-        guard !leftSamples.isEmpty else { return }
-
         let micPts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-        let samplesToAppendLeft = leftSamples
-        let samplesToAppendRight = rightSamples
+        nonisolated(unsafe) let sb = sampleBuffer
 
         state.withLock { s in
+            guard let (leftSamples, rightSamples) = s.resampler.process(sb),
+                  !leftSamples.isEmpty else {
+                return
+            }
             s.lastMicPTS = micPts
-            s.micLeftRingBuffer.append(contentsOf: samplesToAppendLeft)
-            s.micRightRingBuffer.append(contentsOf: samplesToAppendRight)
-            if s.micLeftRingBuffer.count > maxBufferSize {
-                let overflow = s.micLeftRingBuffer.count - maxBufferSize
+            s.micLeftRingBuffer.append(contentsOf: leftSamples)
+            s.micRightRingBuffer.append(contentsOf: rightSamples)
+            if s.micLeftRingBuffer.count > s.maxBufferSize {
+                let overflow = s.micLeftRingBuffer.count - s.maxBufferSize
                 s.micLeftRingBuffer.removeFirst(overflow)
                 s.micRightRingBuffer.removeFirst(overflow)
             }
@@ -271,10 +176,8 @@ public final class AudioMixer: @unchecked Sendable {
                 }
             }
 
-            var minVal: Float = -1.0
-            var maxVal: Float = 1.0
-            vDSP_vclip(leftPtr, 1, &minVal, &maxVal, leftPtr, 1, vDSP_Length(frameCount))
-            vDSP_vclip(rightPtr, 1, &minVal, &maxVal, rightPtr, 1, vDSP_Length(frameCount))
+            SoftLimiter.applyInPlace(leftPtr, count: frameCount)
+            SoftLimiter.applyInPlace(rightPtr, count: frameCount)
 
             // Scale volume for any extra non-interleaved channels
             if bufferListPointer.count > 2 && sysVol != 1.0 {
@@ -306,9 +209,7 @@ public final class AudioMixer: @unchecked Sendable {
                         vDSP_vadd(ptr, 1, mPtr, 1, ptr, 1, vDSP_Length(micCount))
                     }
                 }
-                var minVal: Float = -1.0
-                var maxVal: Float = 1.0
-                vDSP_vclip(ptr, 1, &minVal, &maxVal, ptr, 1, vDSP_Length(frameCount))
+                SoftLimiter.applyInPlace(ptr, count: frameCount)
             } else {
                 // Interleaved stereo (or multi-channel)
                 for i in 0..<frameCount {
@@ -318,8 +219,8 @@ public final class AudioMixer: @unchecked Sendable {
                         l += leftMic[i] * micVol
                         r += rightMic[i] * micVol
                     }
-                    ptr[i * channelsPerFrame] = max(-1.0, min(1.0, l))
-                    ptr[i * channelsPerFrame + 1] = max(-1.0, min(1.0, r))
+                    ptr[i * channelsPerFrame] = SoftLimiter.apply(l)
+                    ptr[i * channelsPerFrame + 1] = SoftLimiter.apply(r)
                 }
             }
         }

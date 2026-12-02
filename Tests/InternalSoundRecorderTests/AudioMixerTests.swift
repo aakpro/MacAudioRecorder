@@ -193,4 +193,54 @@ final class AudioMixerTests: XCTestCase {
             XCTAssertGreaterThan(levels.peak, 0.5, "Buffer \(b) must have mic audio mixed in")
         }
     }
+
+    func testInt32MicrophoneInputKeepsItsLevel() throws {
+        let frameCount = 512
+        var asbd = AudioStreamBasicDescription(
+            mSampleRate: 48_000,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
+            mBytesPerPacket: UInt32(MemoryLayout<Int32>.size),
+            mFramesPerPacket: 1,
+            mBytesPerFrame: UInt32(MemoryLayout<Int32>.size),
+            mChannelsPerFrame: 1,
+            mBitsPerChannel: 32,
+            mReserved: 0
+        )
+        var formatDesc: CMAudioFormatDescription?
+        XCTAssertEqual(CMAudioFormatDescriptionCreate(
+            allocator: kCFAllocatorDefault, asbd: &asbd,
+            layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil, extensions: nil,
+            formatDescriptionOut: &formatDesc
+        ), noErr)
+        let desc = try XCTUnwrap(formatDesc)
+
+        let samples = (0..<frameCount).map { i -> Int32 in
+            let s = sin(2.0 * .pi * 440.0 * Double(i) / 48_000.0) * 0.5
+            return Int32(s * 2_147_483_648.0)
+        }
+        let dataSize = samples.count * MemoryLayout<Int32>.size
+        var blockBuffer: CMBlockBuffer?
+        XCTAssertEqual(CMBlockBufferCreateWithMemoryBlock(
+            allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: dataSize,
+            blockAllocator: kCFAllocatorDefault, customBlockSource: nil,
+            offsetToData: 0, dataLength: dataSize, flags: 0, blockBufferOut: &blockBuffer
+        ), noErr)
+        let block = try XCTUnwrap(blockBuffer)
+        _ = samples.withUnsafeBytes { ptr in
+            CMBlockBufferReplaceDataBytes(with: ptr.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: dataSize)
+        }
+        var sampleBuffer: CMSampleBuffer?
+        var timing = CMSampleTimingInfo(duration: CMTime(value: Int64(frameCount), timescale: 48_000), presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+        XCTAssertEqual(CMSampleBufferCreate(
+            allocator: kCFAllocatorDefault, dataBuffer: block, dataReady: true,
+            makeDataReadyCallback: nil, refcon: nil, formatDescription: desc,
+            sampleCount: frameCount, sampleTimingEntryCount: 1, sampleTimingArray: &timing,
+            sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &sampleBuffer
+        ), noErr)
+
+        let out = try XCTUnwrap(MicrophoneResampler(targetSampleRate: 48_000).process(try XCTUnwrap(sampleBuffer)))
+        let peak = out.left.map { abs($0) }.max() ?? 0
+        XCTAssertEqual(peak, 0.5, accuracy: 0.01)
+    }
 }
