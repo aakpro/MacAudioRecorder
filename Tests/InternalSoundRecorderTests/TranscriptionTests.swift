@@ -266,4 +266,11 @@ final class TranscriptionTests: XCTestCase {
         }
         XCTAssertEqual(notes.actionItems.count, 1)
     }
+
+    func testRecoveredGapsCarriedInTranscriptionResult() {
+        let defaultResult = TranscriptionResult(fullText: "Hi", segments: [])
+        XCTAssertNil(defaultResult.recoveredGaps)
+        let withRecovered = TranscriptionResult(fullText: "Hi", segments: [], recoveredGaps: 3)
+        XCTAssertEqual(withRecovered.recoveredGaps, 3)
+    }
 }

@@ -103,14 +103,17 @@ public final class SpeechTranscriptionService: @unchecked Sendable {
 
         let finalSegments: [TranscriptSegment]
         let coverage: Double?
+        let recoveredGaps: Int?
         if let activity {
             let spanTranscriber = WhisperSpanTranscriber(audioURL: audioURL, pipe: pipe, decodeOptions: decodeOptions)
             let guarded = await CoverageGuard.fill(segments: cleaned, activity: activity, using: spanTranscriber)
             finalSegments = guarded.segments
             coverage = guarded.report.coverage
+            recoveredGaps = guarded.recoveredGaps
         } else {
             finalSegments = cleaned
             coverage = nil
+            recoveredGaps = nil
         }
 
         let annotated = LanguageAnalyzer.annotate(finalSegments)
@@ -122,7 +125,8 @@ public final class SpeechTranscriptionService: @unchecked Sendable {
             segments: annotated,
             detectedLanguages: shares.map(\.code),
             engineDescription: resolvedModel.engineName,
-            coverage: coverage
+            coverage: coverage,
+            recoveredGaps: recoveredGaps
         )
     }
 
