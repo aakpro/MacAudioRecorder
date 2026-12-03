@@ -136,6 +136,26 @@ public final class AppleNotesModel: NotesModel, @unchecked Sendable {
     }
 
     private static func mapError(_ error: Error) -> NotesModelError {
+        if #available(macOS 27.0, *) {
+            if let lmErr = error as? LanguageModelError {
+                switch lmErr {
+                case .contextSizeExceeded:
+                    return .contextTooLarge
+                case .guardrailViolation, .refusal, .unsupportedLanguageOrLocale:
+                    return .refused
+                default:
+                    return .failed(lmErr.localizedDescription)
+                }
+            }
+            if let sysErr = error as? SystemLanguageModel.Error {
+                switch sysErr {
+                case .assetsUnavailable:
+                    return .unavailable("Apple Intelligence assets are unavailable.")
+                @unknown default:
+                    return .failed(sysErr.localizedDescription)
+                }
+            }
+        }
         if let genErr = error as? LanguageModelSession.GenerationError {
             switch genErr {
             case .exceededContextWindowSize:

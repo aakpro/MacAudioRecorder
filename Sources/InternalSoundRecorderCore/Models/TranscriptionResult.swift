@@ -77,19 +77,22 @@ public struct TranscriptionResult: Sendable {
     public let detectedLanguages: [String]
     public let engineDescription: String?
     public let coverage: Double?
+    public let recoveredGaps: Int?
 
     public init(
         fullText: String,
         segments: [TranscriptSegment],
         detectedLanguages: [String] = [],
         engineDescription: String? = nil,
-        coverage: Double? = nil
+        coverage: Double? = nil,
+        recoveredGaps: Int? = nil
     ) {
         self.fullText = fullText
         self.segments = segments
         self.detectedLanguages = detectedLanguages
         self.engineDescription = engineDescription
         self.coverage = coverage
+        self.recoveredGaps = recoveredGaps
     }
 
     // MARK: - SubRip (.srt) Output

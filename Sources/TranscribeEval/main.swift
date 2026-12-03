@@ -86,5 +86,6 @@ for path in files {
     try result.srtFormat.write(to: outURL.appendingPathComponent("\(name).srt"), atomically: true, encoding: .utf8)
     let covPct = result.coverage.map { Int(($0 * 100.0).rounded()) } ?? 0
     let gapsLeft = result.segments.filter { $0.isGap == true }.count
-    print(String(format: "%@  segments=%d  coverage=%d%%  gaps=%d  elapsed=%.2fs", name, result.segments.count, covPct, gapsLeft, elapsed))
+    let gapsRecovered = result.recoveredGaps ?? 0
+    print(String(format: "%@  segments=%d  coverage=%d%%  gaps=%d  recovered=%d  elapsed=%.2fs", name, result.segments.count, covPct, gapsLeft, gapsRecovered, elapsed))
 }
