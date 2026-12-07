@@ -37,6 +37,23 @@ public struct MenuBarContentView: View {
                 PermissionBannerView(permissionManager: manager.permissionManager)
             }
 
+            // Visible Recording Error Banner
+            if case .error(let errMsg) = manager.status {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "xmark.octagon.fill")
+                        .foregroundColor(.red)
+                        .font(.caption)
+                    Text(errMsg)
+                        .font(.caption2)
+                        .foregroundColor(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                }
+                .padding(8)
+                .background(Color.red.opacity(0.12))
+                .cornerRadius(6)
+            }
+
             // Turbo Model Prompt
             if manager.settings.transcriptionEngine == .whisper,
                WhisperModel(setting: manager.settings.whisperModel) == .turbo,
@@ -153,6 +170,9 @@ public struct MenuBarContentView: View {
         }
         .padding(14)
         .frame(width: 360)
+        .onAppear {
+            manager.permissionManager.checkPermission()
+        }
         .sheet(isPresented: $showingSettings) {
             SettingsView(manager: manager)
         }

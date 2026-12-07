@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds build/InternalSoundRecorder.app: universal, ad-hoc signed. Fails loudly instead of falling back.
+# Builds build/InternalSoundRecorder.app: universal, signed (ad-hoc by default, or SIGNING_IDENTITY). Fails loudly instead of falling back.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export TOOLCHAINS=default
@@ -28,6 +28,7 @@ cp Resources/AppIcon.icns "${BUNDLE_DIR}/Contents/Resources/AppIcon.icns"
 cp Resources/Info.plist "${BUNDLE_DIR}/Contents/Info.plist"
 printf 'APPL????' > "${BUNDLE_DIR}/Contents/PkgInfo"
 
-codesign --force --deep --sign - "${BUNDLE_DIR}" 2>> build/build.log
+SIGNING_IDENTITY="${SIGNING_IDENTITY:--}"
+codesign --force --deep --sign "${SIGNING_IDENTITY}" "${BUNDLE_DIR}" 2>> build/build.log
 codesign --verify --deep --strict "${BUNDLE_DIR}"
 echo "==> ${BUNDLE_DIR} ($(lipo -archs "${BUNDLE_DIR}/Contents/MacOS/${APP_NAME}"))"
