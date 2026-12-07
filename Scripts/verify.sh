@@ -10,7 +10,6 @@ SHA=$(git rev-parse HEAD)
 mkdir -p .verify
 LOG=".verify/$SHA.log"
 echo "Branch $(git branch --show-current), commit $(git rev-parse --short HEAD)"
-read -r -p "Press Return to run the tests... " _
 ${TEST_COMMAND:-xcrun --toolchain XcodeDefault swift test} > "$LOG" 2>&1
 CODE=$?
 COUNT=$(grep -oE 'Executed [0-9]+ tests?' "$LOG" | grep -oE '[0-9]+' | sort -n | tail -1)

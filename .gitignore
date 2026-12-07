@@ -8,6 +8,7 @@ DerivedData/
 .netrc
 build/
 *.zip
+.signing.mk
 
 # Private: recordings, transcripts and analysis
 /MacAudioRecorder Transcription Report/
